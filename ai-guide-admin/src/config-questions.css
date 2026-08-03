@@ -1,0 +1,1 @@
+.config-row{grid-template-columns:68px minmax(260px,1fr) 92px 34px}.question-toolbar{display:flex;align-items:center;gap:8px}.question-toolbar>label,.question-toolbar>span{font-size:11px;color:#7b8798}.question-toolbar .arco-input-number{width:76px}.config-row>span{width:auto;height:28px;padding:0 8px;white-space:nowrap}.config-list-panel .secondary-button:disabled{opacity:.45}

@@ -1,0 +1,712 @@
+<?php
+
+namespace App\Services\AiGuide;
+
+use App\Models\AiGuidePromptVersion;
+use App\Services\AiGuide\ModelClients\ChatClient;
+use App\Services\AiGuide\Tools\ToolRegistry;
+use Illuminate\Redis\Connections\Connection as RedisConnection;
+use RuntimeException;
+
+/**
+ * 对话编排核心
+ *
+ * - 上下文存 Redis（key: ai_guide:session:{session_id}, TTL 7 天, 最多 30 条）
+ * - 单轮最多调用工具 max_tool_turns 次（默认 2），避免死循环、超时与成本失控
+ * - 调用链：loadHistory → 追加 user → 循环(LM 生成 → 有 tool_calls 则执行并回填) → saveHistory
+ */
+class ChatOrchestrator
+{
+    /** @var ChatClient */
+    private $qwen;
+
+    /** @var ToolRegistry */
+    private $toolRegistry;
+
+    /** @var RedisConnection */
+    private $redis;
+
+    private $systemPrompt;
+    private $maxToolTurns;
+    private $sessionTtl;
+    private $historyLimit;
+    private $redisPrefix;
+    private $runtimeConfig;
+
+    public function __construct(
+        ChatClient $qwen,
+        ToolRegistry $toolRegistry,
+        RedisConnection $redis,
+        string $systemPrompt,
+        int $maxToolTurns = 5,
+        int $sessionTtl = 604800,
+        int $historyLimit = 30,
+        string $redisPrefix = 'ai_guide:session:',
+        RuntimeConfigService $runtimeConfig = null
+    ) {
+        $this->qwen          = $qwen;
+        $this->toolRegistry   = $toolRegistry;
+        $this->redis         = $redis;
+        $this->systemPrompt  = $systemPrompt;
+        $this->maxToolTurns  = $maxToolTurns;
+        $this->sessionTtl    = $sessionTtl;
+        $this->historyLimit  = $historyLimit;
+        $this->redisPrefix   = $redisPrefix;
+        $this->runtimeConfig = $runtimeConfig;
+    }
+
+    /**
+     * 主入口
+     *
+     * @param string $sessionId
+     * @param string $userMessage
+     * @return array{reply: string, tool_calls: array, turns: int}
+     */
+    public function chat(
+        string $sessionId,
+        string $userMessage,
+        callable $onProgress = null,
+        callable $onDelta = null,
+        string $clientId = '',
+        ?string $promptName = null,
+        ?array $attachedProduct = null,
+        string $interactionType = '',
+        callable $onProducts = null
+    ): array
+    {
+        $emitProgress = function (string $stage, array $data = []) use ($onProgress): void {
+            if ($onProgress !== null) {
+                $onProgress($stage, $data);
+            }
+        };
+
+        $emitProgress('analyzing');
+        $systemPrompt = $this->runtimeConfig ? $this->runtimeConfig->systemPrompt($this->systemPrompt) : $this->systemPrompt;
+        // 快捷入口（如商品咨询）按名取专用提示词覆盖本轮系统提示词；取不到回退默认线上提示词
+        if ($promptName !== null && $promptName !== '') {
+            $named = AiGuidePromptVersion::where('name', $promptName)
+                ->where('status', 'published')
+                ->orderByDesc('published_at')
+                ->orderByDesc('id')
+                ->first();
+            if ($named && trim((string) $named->content) !== '') {
+                $systemPrompt = (string) $named->content;
+            }
+        }
+        $visibleUserMessage = $userMessage;
+        $messageMetadata = [];
+        // 商品咨询、对比场景：模型读取完整上下文，历史页面只展示用户可见问题。
+        if (is_array($attachedProduct) && !empty($attachedProduct)) {
+            $contexts = [];
+            foreach ($attachedProduct as $ap) {
+                if (!is_array($ap)) {
+                    continue;
+                }
+                $ctx = trim((string) ($ap['context'] ?? ''));
+                if ($ctx !== '') {
+                    $contexts[] = $ctx;
+                }
+            }
+            if (!empty($contexts)) {
+                $contextTitle = $interactionType === 'compare' ? '【对比商品】' : '【咨询商品】';
+                $userMessage = $contextTitle . implode("\n\n", $contexts) . "\n\n" . $visibleUserMessage;
+                $messageMetadata = [
+                    'interaction_type' => $interactionType ?: 'consult',
+                    'products' => array_values($attachedProduct),
+                ];
+            }
+        }
+        if ($interactionType === 'recommendation') {
+            $messageMetadata = ['interaction_type' => 'recommendation'];
+        }
+        if ($interactionType === 'compare') {
+            $userMessage .= "\n\n" . $this->compareAnalysisInstruction();
+        }
+        $maxToolTurns = $this->runtimeConfig ? (int) $this->runtimeConfig->value('model', 'max_tool_turns', $this->maxToolTurns) : $this->maxToolTurns;
+        $maxToolTurns = max(1, min(6, $maxToolTurns));
+        if ($this->runtimeConfig) {
+            $connection=$this->runtimeConfig->modelConnection();
+            $this->qwen->configure($connection['model'],$connection['protocol'],$connection['api_key'],$connection['base_url']);
+            $this->qwen->setThinkingEnabled((bool) $this->runtimeConfig->value('model', 'thinking_enabled', false));
+        }
+        $history = $this->loadHistory($sessionId);
+
+        // 始终使用当前配置，避免历史会话长期沿用已经下线的输出协议。
+        if (isset($history[0]['role']) && $history[0]['role'] === 'system') {
+            $history[0]['content'] = $systemPrompt;
+        } else {
+            array_unshift($history, [
+                'role'    => 'system',
+                'content' => $systemPrompt,
+            ]);
+        }
+
+        $history[] = array_filter([
+            'role' => 'user',
+            'content' => $visibleUserMessage,
+            'model_content' => $userMessage,
+            'metadata' => $messageMetadata ?: null,
+        ], function ($value) { return $value !== null; });
+
+        $tools   = $this->toolRegistry->schemas();
+        $allToolCalls = [];
+        $toolSuccessCount = 0;
+        $modelCalls = [];
+        $reply   = '';
+        $turns   = 0;
+        $hasEmittedText = false;
+
+        // max_tool_turns 限制的是“允许执行工具”的轮数；额外保留一轮禁用工具的模型调用，
+        // 让模型基于最后一次工具结果生成正文，避免工具刚执行完就因达到上限而返回空回答。
+        for ($turn = 0; $turn <= $maxToolTurns; $turn++) {
+            $turns++;
+            if ($turn > 0) {
+                $emitProgress('composing');
+            }
+            $streamDelta = null;
+            if ($onDelta !== null) {
+                $streamDelta = function (string $chunk) use (
+                    $onDelta,
+                    $emitProgress,
+                    $turn,
+                    &$hasEmittedText
+                ): void {
+                    if (!$hasEmittedText && $turn === 0) {
+                        $emitProgress('composing', ['mode' => 'direct']);
+                    }
+                    $hasEmittedText = true;
+                    $onDelta($chunk);
+                };
+            }
+            $modelStartedAt = microtime(true);
+            $availableTools = $turn < $maxToolTurns ? $tools : [];
+            $response = $this->qwen->chatWithTools(
+                $this->modelHistory($history),
+                $availableTools,
+                $onDelta !== null,
+                $streamDelta
+            );
+            $metadata = $this->qwen->metadata();
+            $usage = $response['usage'] ?? [];
+            $tokenSource = empty($usage) ? 'estimated' : 'upstream';
+            if (empty($usage)) {
+                $usage = [
+                    'input_tokens' => $this->estimateTokens(json_encode($history, JSON_UNESCAPED_UNICODE)),
+                    'output_tokens' => $this->estimateTokens((string) ($response['content'] ?? '')),
+                    'cache_read_tokens' => 0,
+                    'cache_creation_tokens' => 0,
+                ];
+                $usage['total_tokens'] = $usage['input_tokens'] + $usage['output_tokens'];
+            }
+            $modelCalls[] = array_merge($metadata, $usage, [
+                'call_index' => $turns,
+                'stream' => $onDelta !== null,
+                'token_source' => $tokenSource,
+                'duration_ms' => (int) round((microtime(true) - $modelStartedAt) * 1000),
+                'finish_reason' => (string) ($response['finish_reason'] ?? ''),
+                'success' => true,
+            ]);
+
+            if (empty($response['tool_calls'])) {
+                if ($turn === 0 && !$hasEmittedText) {
+                    $emitProgress('composing', ['mode' => 'direct']);
+                }
+                $reply = $response['content'];
+                $history[] = ['role' => 'assistant', 'content' => $response['content']];
+                break;
+            }
+
+            // 商品推荐只取匹配度最高的 3 款，控制回复长度并保持正文与商品卡片一致。
+            if ($promptName === '商品推荐') {
+                foreach ($response['tool_calls'] as &$toolCall) {
+                    if (($toolCall['name'] ?? '') === 'goods_search') {
+                        if (!is_array($toolCall['arguments'] ?? null)) {
+                            $toolCall['arguments'] = [];
+                        }
+                        $toolCall['arguments']['page'] = 1;
+                        $toolCall['arguments']['limit'] = 3;
+                    }
+                }
+                unset($toolCall);
+            }
+
+            // 模型选择调用工具：先把 assistant 的 tool_calls 写入历史
+            $assistantMsg = [
+                'role'      => 'assistant',
+                'content'   => $response['content'] ?? '',
+                'tool_calls' => array_map(function ($tc) {
+                    return [
+                        'id'       => $tc['id'],
+                        'type'     => 'function',
+                        'function' => [
+                            'name'      => $tc['name'],
+                            'arguments' => json_encode($tc['arguments'], JSON_UNESCAPED_UNICODE),
+                        ],
+                    ];
+                }, $response['tool_calls']),
+            ];
+            $history[] = $assistantMsg;
+
+            // 依次执行每个工具调用,把结果以 role=tool 回填
+            $emitProgress('searching', ['tool_count' => count($response['tool_calls'])]);
+            foreach ($response['tool_calls'] as $tc) {
+                $toolStartedAt = microtime(true);
+                $result = $this->toolRegistry->invoke($tc['name'], $tc['arguments']);
+                if ($onProducts !== null && $tc['name'] === 'goods_search') {
+                    $products = $this->historyProducts((array) ($result['data'] ?? []));
+                    if (!empty($products)) {
+                        $onProducts($products);
+                    }
+                }
+                $allToolCalls[] = [
+                    'name'      => $tc['name'],
+                    'arguments' => $tc['arguments'],
+                    'result'    => $result,
+                    'duration_ms' => (int) round((microtime(true) - $toolStartedAt) * 1000),
+                ];
+                if (($result['success'] ?? true) !== false) $toolSuccessCount++;
+                $history[] = [
+                    'role'         => 'tool',
+                    'tool_call_id' => $tc['id'],
+                    'content'      => json_encode($result, JSON_UNESCAPED_UNICODE),
+                ];
+            }
+            // 进入下一轮,让模型看到工具结果后再生成
+        }
+
+        // 达到上限仍未收敛,补一个兜底回复
+        if ($reply === '') {
+            $reply = '抱歉,我反复调用工具仍未得出结论,请换一种描述再试一次。';
+            $history[] = ['role' => 'assistant', 'content' => $reply];
+            if ($onDelta !== null) {
+                $onDelta($reply);
+            }
+        }
+
+        $suggestions = $this->followUpSuggestions($promptName, $interactionType, $visibleUserMessage, $attachedProduct, $allToolCalls);
+        $coupons = $this->couponCards($allToolCalls);
+        if (!empty($suggestions) || !empty($coupons)) {
+            for ($index = count($history) - 1; $index >= 0; $index--) {
+                if (($history[$index]['role'] ?? '') === 'assistant' && empty($history[$index]['tool_calls'])) {
+                    $history[$index]['metadata'] = array_merge(
+                        is_array($history[$index]['metadata'] ?? null) ? $history[$index]['metadata'] : [],
+                        array_filter([
+                            'suggestions' => $suggestions ?: null,
+                            'coupons' => $coupons ?: null,
+                        ])
+                    );
+                    break;
+                }
+            }
+        }
+        $this->saveHistory($sessionId, $history);
+        if ($clientId !== '') {
+            $this->indexSession($clientId, $sessionId);
+        }
+
+        return [
+            'reply'      => $this->visibleCompareReply($reply),
+            'compare_analysis' => $this->parseCompareAnalysis($reply),
+            'suggestions' => $suggestions,
+            'coupons' => $coupons,
+            'tool_calls' => $allToolCalls,
+            'turns'      => $turns,
+            'tool_success_count' => $toolSuccessCount,
+            'model_calls' => $modelCalls,
+            'prompt_version' => (int) (($this->runtimeConfig->all()['prompt']['version'] ?? 0)),
+        ];
+    }
+
+    private function modelHistory(array $history): array
+    {
+        return array_map(function (array $message): array {
+            if (isset($message['model_content'])) {
+                $message['content'] = (string) $message['model_content'];
+            }
+            unset($message['model_content'], $message['metadata']);
+            return $message;
+        }, $history);
+    }
+
+    private function compareAnalysisInstruction(): string
+    {
+        return '请结合以上真实字段完成对比。正文先用一至两句话概括本次对比，再单独输出 [[COMPARE_CARD]]，然后继续给出选择建议。'
+            . ' [[COMPARE_CARD]] 是前端渲染对比卡片的私有标记，不要解释、不要加粗、不要放进代码块。'
+            . ' 正文末尾必须追加以下结构化标记，标记不要放进代码块，内容使用简短中文；未知信息写“信息不足”，不要编造参数：'
+            . "\n" . '[[COMPARE_ANALYSIS]]{"winner":"a或b或tie","verdict":"一句话结论","a_best_for":"更适合的人群或场景","b_best_for":"更适合的人群或场景","a_highlights":["亮点1","亮点2"],"b_highlights":["亮点1","亮点2"],"dimensions":[{"label":"对比维度","a":"A侧结论","b":"B侧结论","winner":"a或b或tie"}]}[[/COMPARE_ANALYSIS]]';
+    }
+
+    private function estimateTokens(string $content): int
+    {
+        if ($content === '') return 0;
+        $length = mb_strlen($content);
+        $asciiLength = strlen(preg_replace('/[^\x00-\x7F]/', '', $content));
+        $nonAsciiLength = max(0, $length - $asciiLength);
+        return max(1, (int) ceil($asciiLength / 4) + (int) ceil($nonAsciiLength * 0.75));
+    }
+
+    private function loadHistory(string $sessionId): array
+    {
+        $key = $this->redisPrefix . $sessionId;
+        $raw = $this->redis->get($key);
+        if (!is_string($raw) || $raw === '') {
+            return [];
+        }
+        $history = json_decode($raw, true);
+        return is_array($history) ? $history : [];
+    }
+
+    private function saveHistory(string $sessionId, array $history): void
+    {
+        // 超过 history_limit 条时,丢掉最早的 user/assistant 对（保留 system prompt）
+        if (count($history) > $this->historyLimit) {
+            $system = $history[0] ?? null;
+            $rest   = array_slice($history, 1);
+            $rest   = array_slice($rest, count($rest) - ($this->historyLimit - 1));
+            $history = $system ? array_merge([$system], $rest) : $rest;
+        }
+
+        $key = $this->redisPrefix . $sessionId;
+        $this->redis->set($key, json_encode($history, JSON_UNESCAPED_UNICODE));
+        $this->redis->expire($key, $this->sessionTtl);
+    }
+
+    /**
+     * 清除某个 session 的历史（供调试或主动重置用）
+     */
+    public function clearSession(string $sessionId, string $clientId = ''): bool
+    {
+        $key = $this->redisPrefix . $sessionId;
+        $deleted = $this->redis->del($key);
+        if ($clientId !== '') {
+            $this->redis->zrem($this->clientSessionsKey($clientId), $sessionId);
+        }
+        return (int) $deleted > 0;
+    }
+
+    public function listSessions(string $clientId): array
+    {
+        $key = $this->clientSessionsKey($clientId);
+        $indexed = $this->redis->zrevrange($key, 0, 49, true);
+        if (!is_array($indexed)) {
+            return [];
+        }
+
+        $cutoff = time() - (30 * 24 * 3600);
+        $sessions = [];
+        foreach ($indexed as $sessionId => $updatedAt) {
+            if ((int) $updatedAt < $cutoff) {
+                $this->redis->zrem($key, $sessionId);
+                continue;
+            }
+            $history = $this->loadHistory((string) $sessionId);
+            if (empty($history)) {
+                $this->redis->zrem($key, $sessionId);
+                continue;
+            }
+            $sessions[] = [
+                'session_id' => (string) $sessionId,
+                'title' => $this->sessionTitle($history),
+                'updated_at' => (int) $updatedAt,
+            ];
+        }
+        return $sessions;
+    }
+
+    public function getSession(string $clientId, string $sessionId): ?array
+    {
+        $score = $this->redis->zscore($this->clientSessionsKey($clientId), $sessionId);
+        if ($score === false || $score === null) {
+            return null;
+        }
+        $history = $this->loadHistory($sessionId);
+        if (empty($history)) {
+            return null;
+        }
+
+        $messages = [];
+        $pendingCompare = null;
+        $pendingRecommendationGuide = false;
+        $pendingProducts = [];
+        $pendingToolProducts = [];
+        foreach ($history as $index => $message) {
+            $role = $message['role'] ?? '';
+            $content = trim((string) ($message['content'] ?? ''));
+            if ($role === 'tool') {
+                $toolResult = json_decode($content, true);
+                if (is_array($toolResult)) {
+                    $pendingToolProducts = $this->mergeHistoryProducts(
+                        $pendingToolProducts,
+                        $this->historyProducts((array) ($toolResult['data'] ?? []))
+                    );
+                }
+                continue;
+            }
+            // 带工具调用的 assistant 是模型内部过渡消息，不作为用户可见回答恢复。
+            if ($role === 'assistant' && !empty($message['tool_calls'])) {
+                continue;
+            }
+            if (!in_array($role, ['user', 'assistant'], true) || $content === '') {
+                continue;
+            }
+            $metadata = is_array($message['metadata'] ?? null) ? $message['metadata'] : [];
+            if ($role === 'user') {
+                $metadataProducts = $this->historyProducts((array) ($metadata['products'] ?? []));
+                if (!empty($metadataProducts)) {
+                    $pendingProducts = $metadataProducts;
+                }
+                if (($metadata['interaction_type'] ?? '') === 'compare') {
+                    $pendingCompare = $this->historyComparePair((array) ($metadata['products'] ?? []));
+                } elseif (($metadata['interaction_type'] ?? '') === 'recommendation') {
+                    $pendingRecommendationGuide = true;
+                    $content = $this->visibleRecommendationMessage($content);
+                } else {
+                    $legacy = $this->legacyCompareMessage($content);
+                    if ($legacy !== null) {
+                        $content = $legacy['content'];
+                        $pendingCompare = $legacy['compare'];
+                    }
+                }
+            }
+            $entry = [
+                'id' => $sessionId . '-' . $index,
+                'role' => $role,
+                'content' => $role === 'assistant' ? $this->visibleCompareReply($content) : $content,
+                'content_format' => $role === 'assistant' ? 'markdown' : 'plain_text',
+            ];
+            if ($role === 'user' && (!empty($pendingProducts) || $pendingCompare !== null)) {
+                $entry['products'] = !empty($pendingProducts)
+                    ? $pendingProducts
+                    : array_map(function (array $product): array {
+                        return [
+                            'item_id'=>$product['id'],'title'=>$product['title'],'image_url'=>$product['image'],
+                            'daily_price'=>$product['dailyPrice'],'tags'=>$product['tags'],
+                        ];
+                    }, [$pendingCompare['a'], $pendingCompare['b']]);
+            }
+            if ($role === 'assistant' && $pendingCompare !== null) {
+                $entry['compare'] = $pendingCompare;
+                if (empty($pendingProducts)) {
+                    $pendingProducts = array_map(function (array $product): array {
+                    return [
+                        'item_id'=>$product['id'],'title'=>$product['title'],'image_url'=>$product['image'],
+                        'daily_price'=>$product['dailyPrice'],'tags'=>$product['tags'],
+                    ];
+                    }, [$pendingCompare['a'], $pendingCompare['b']]);
+                }
+                $analysis = $this->parseCompareAnalysis($content);
+                if ($analysis !== null) {
+                    $entry['compare_analysis'] = $analysis;
+                }
+                $pendingCompare = null;
+            }
+            if ($role === 'assistant' && $pendingRecommendationGuide) {
+                $entry['recommendation_guide'] = true;
+                $pendingRecommendationGuide = false;
+            }
+            if ($role === 'assistant' && !empty($metadata['suggestions']) && is_array($metadata['suggestions'])) {
+                $entry['suggestions'] = array_slice(array_values(array_filter(array_map('strval', $metadata['suggestions']))), 0, 3);
+            }
+            if ($role === 'assistant' && !empty($metadata['coupons']) && is_array($metadata['coupons'])) {
+                $entry['coupons'] = array_slice(array_values($metadata['coupons']), 0, 5);
+            }
+            if ($role === 'assistant') {
+                $assistantProducts = $this->mergeHistoryProducts($pendingProducts, $pendingToolProducts);
+                if (!empty($assistantProducts)) {
+                    $entry['products'] = $assistantProducts;
+                }
+                $pendingProducts = [];
+                $pendingToolProducts = [];
+            }
+            $messages[] = $entry;
+        }
+
+        return [
+            'session_id' => $sessionId,
+            'title' => $this->sessionTitle($history),
+            'updated_at' => (int) $score,
+            'messages' => $messages,
+        ];
+    }
+
+    private function visibleRecommendationMessage(string $content): string
+    {
+        if (mb_strpos($content, '请先询问我的使用场景') !== false) {
+            return '帮我推荐商品';
+        }
+        $content = preg_replace('/。?如果信息还不够，?请继续询问.*$/u', '', $content) ?: $content;
+        return trim($content);
+    }
+
+    private function followUpSuggestions(?string $promptName, string $interactionType, string $message, ?array $attachedProduct, array $toolCalls): array
+    {
+        if ($interactionType === 'recommendation') return [];
+        if ($promptName === '优惠活动') {
+            return ['哪些优惠更适合短期租用？', '我已经领取了哪些优惠券？', '使用优惠券要注意什么？'];
+        }
+        if ($promptName === '商品对比' || $interactionType === 'compare') {
+            return ['哪款更适合长期租用？', '如果优先考虑租金怎么选？', '总结一下两款的适用人群'];
+        }
+        if ($promptName === '商品咨询' || $interactionType === 'consult') {
+            $count = count((array) $attachedProduct);
+            return $count > 1
+                ? ['按租金和使用周期怎么选？', '这些商品分别更适合谁？', '下单前需要确认哪些信息？']
+                : ['这款适合短期租用吗？', '租赁时要注意哪些信息？', '还有相似商品可以推荐吗？'];
+        }
+        if ($promptName === '商品推荐' || !empty($toolCalls)) {
+            return ['更看重性价比应该选哪款？', '短租和长租分别怎么选？', '帮我对比前两款商品'];
+        }
+        if (mb_strpos($message, '订单') !== false) {
+            return ['这个订单当前是什么状态？', '租金和账单怎么查看？', '归还或续租需要注意什么？'];
+        }
+        return ['可以按预算帮我推荐吗？', '短期租用应该怎么选？', '还有哪些需要注意？'];
+    }
+
+    private function couponCards(array $toolCalls): array
+    {
+        foreach (array_reverse($toolCalls) as $call) {
+            if (($call['name'] ?? '') !== 'coupon_recommendation') continue;
+            $data = (array) (($call['result']['data'] ?? []));
+            $available = array_slice(array_values((array) ($data['available'] ?? [])), 0, 3);
+            $owned = array_slice(array_values((array) ($data['owned'] ?? [])), 0, 2);
+            return array_values(array_filter(array_merge($available, $owned), function ($coupon) {
+                return is_array($coupon) && !empty($coupon['coupon_id']);
+            }));
+        }
+        return [];
+    }
+
+    private function historyProducts(array $items): array
+    {
+        $products = [];
+        foreach ($items as $item) {
+            if (!is_array($item)) continue;
+            $itemId = trim((string) ($item['item_id'] ?? ''));
+            $title = trim((string) ($item['title'] ?? ''));
+            if ($itemId === '' || $title === '') continue;
+            $products[] = [
+                'item_id' => $itemId,
+                'title' => $title,
+                'image_url' => (string) ($item['image_url'] ?? $item['main_pic'] ?? ''),
+                'daily_price' => (string) ($item['daily_price'] ?? '0'),
+                'currency' => (string) ($item['currency'] ?? 'CNY'),
+                'rent_period_text' => (string) ($item['rent_period_text'] ?? ''),
+                'tags' => array_values(array_filter(array_map('strval', (array) ($item['tags'] ?? $item['rent_plans'] ?? [])))),
+                'detail_url' => (string) ($item['detail_url'] ?? ''),
+            ];
+        }
+        return $products;
+    }
+
+    private function mergeHistoryProducts(array ...$groups): array
+    {
+        $merged = [];
+        foreach ($groups as $group) {
+            foreach ($group as $product) {
+                $itemId = (string) ($product['item_id'] ?? '');
+                if ($itemId !== '') $merged[$itemId] = $product;
+            }
+        }
+        return array_values($merged);
+    }
+
+    private function historyComparePair(array $products): ?array
+    {
+        if (count($products) < 2) return null;
+        $map = function (array $product): array {
+            return [
+                'id' => (string) ($product['item_id'] ?? ''),
+                'itemNo' => (string) ($product['item_no'] ?? ''),
+                'title' => (string) ($product['title'] ?? ''),
+                'image' => (string) ($product['image_url'] ?? ''),
+                'dailyPrice' => (string) ($product['daily_price'] ?? '0'),
+                'condition' => (string) ($product['condition'] ?? ''),
+                'memory' => (string) ($product['memory'] ?? ''),
+                'color' => (string) ($product['color'] ?? ''),
+                'rentCount' => (string) ($product['rent_count'] ?? ''),
+                'tags' => array_values(array_filter(array_map('strval', (array) ($product['tags'] ?? [])))),
+            ];
+        };
+        return ['a' => $map((array) $products[0]), 'b' => $map((array) $products[1])];
+    }
+
+    private function legacyCompareMessage(string $content): ?array
+    {
+        $pattern = '/商品1：(.+?)（商品ID：([^，）]+)(?:，日租金：([^元，）]+)元)?(?:，([^）]+))?）；商品2：(.+?)（商品ID：([^，）]+)(?:，日租金：([^元，）]+)元)?(?:，([^）]+))?）/u';
+        if (!preg_match($pattern, $content, $matched)) return null;
+        $product = function (int $offset) use ($matched): array {
+            return [
+                'id' => trim((string) ($matched[$offset + 1] ?? '')),
+                'itemNo' => '',
+                'title' => trim((string) ($matched[$offset] ?? '')),
+                'image' => '',
+                'dailyPrice' => trim((string) ($matched[$offset + 2] ?? '0')),
+                'condition' => trim((string) ($matched[$offset + 3] ?? '')),
+                'memory' => '',
+                'color' => '',
+                'rentCount' => '',
+                'tags' => [],
+            ];
+        };
+        $visible = trim((string) strstr($content, '。商品1：', true));
+        return ['content' => $visible !== '' ? $visible : '请对比以下两款商品', 'compare' => ['a' => $product(1), 'b' => $product(5)]];
+    }
+
+    private function visibleCompareReply(string $content): string
+    {
+        $position = strpos($content, '[[COMPARE_ANALYSIS]]');
+        return trim($position === false ? $content : substr($content, 0, $position));
+    }
+
+    private function parseCompareAnalysis(string $content): ?array
+    {
+        if (!preg_match('/\[\[COMPARE_ANALYSIS\]\]([\s\S]*?)\[\[\/COMPARE_ANALYSIS\]\]/', $content, $matched)) return null;
+        $raw = json_decode(trim($matched[1]), true);
+        if (!is_array($raw)) return null;
+        $side = function ($value): string { return in_array($value, ['a', 'b'], true) ? $value : 'tie'; };
+        $short = function ($value, int $length): string { return mb_substr(trim((string) $value), 0, $length); };
+        $list = function ($value) use ($short): array {
+            if (!is_array($value)) return [];
+            return array_slice(array_values(array_filter(array_map(function ($item) use ($short) { return $short($item, 32); }, $value))), 0, 3);
+        };
+        $dimensions = [];
+        foreach (array_slice((array) ($raw['dimensions'] ?? []), 0, 4) as $row) {
+            if (!is_array($row)) continue;
+            $label = $short($row['label'] ?? '', 12);
+            if ($label === '') continue;
+            $dimensions[] = ['label'=>$label,'a'=>$short($row['a']??'',36),'b'=>$short($row['b']??'',36),'winner'=>$side($row['winner']??'tie')];
+        }
+        return [
+            'winner'=>$side($raw['winner']??'tie'),
+            'verdict'=>$short($raw['verdict']??'',100),
+            'aBestFor'=>$short($raw['a_best_for']??'',60),
+            'bBestFor'=>$short($raw['b_best_for']??'',60),
+            'aHighlights'=>$list($raw['a_highlights']??[]),
+            'bHighlights'=>$list($raw['b_highlights']??[]),
+            'dimensions'=>$dimensions,
+        ];
+    }
+
+    private function indexSession(string $clientId, string $sessionId): void
+    {
+        $key = $this->clientSessionsKey($clientId);
+        $this->redis->zadd($key, time(), $sessionId);
+        $this->redis->expire($key, $this->sessionTtl);
+    }
+
+    private function clientSessionsKey(string $clientId): string
+    {
+        return $this->redisPrefix . 'client:' . $clientId . ':sessions';
+    }
+
+    private function sessionTitle(array $history): string
+    {
+        foreach ($history as $message) {
+            if (($message['role'] ?? '') === 'user') {
+                $title = trim((string) ($message['content'] ?? ''));
+                return mb_strlen($title) > 24 ? mb_substr($title, 0, 24) . '...' : $title;
+            }
+        }
+        return '新会话';
+    }
+}

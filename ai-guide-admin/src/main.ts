@@ -1,0 +1,17 @@
+import { createApp } from 'vue'
+import { createPinia } from 'pinia'
+import '@arco-design/web-vue/dist/arco.css'
+import './style.css'
+import './conversations.css'
+import './dashboard-upgrade.css'
+import './dashboard-drill.css'
+import './improvements03.css'
+import './improvements04.css'
+import './config-questions.css'
+import './config-tabs.css'
+import './notifications.css'
+import App from './App.vue'
+import router from './router'
+import './theme'
+
+createApp(App).use(createPinia()).use(router).mount('#app')
