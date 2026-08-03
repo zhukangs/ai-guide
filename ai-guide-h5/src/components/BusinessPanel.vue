@@ -1,0 +1,492 @@
+<script setup lang="ts">
+import { Check, LoaderCircle, Search, X } from '@lucide/vue'
+import { computed, onMounted, ref } from 'vue'
+import {
+  fetchCategories,
+  fetchCompareProducts,
+  fetchOrders,
+  type CompareProductSource,
+  type BusinessCategory,
+  type BusinessOrder,
+  type BusinessProduct,
+} from '../api/business'
+import type { ComparePair } from '../types/chat'
+
+const props = defineProps<{ mode: 'compare' | 'select' | 'orders' | 'consult' }>()
+const emit = defineEmits<{ close: []; submit: [message: string, payload?: { compare?: ComparePair }]; consult: [products: BusinessProduct[]] }>()
+
+const loading = ref(true)
+const error = ref('')
+const products = ref<BusinessProduct[]>([])
+const rootCategories = ref<BusinessCategory[]>([])
+const secondCategories = ref<BusinessCategory[]>([])
+const thirdCategoriesByParent = ref<Record<string, BusinessCategory[]>>({})
+const selectedRoot = ref<BusinessCategory | null>(null)
+const selectedSecond = ref<BusinessCategory | null>(null)
+const categoryLoadingLevel = ref<0 | 1 | 2 | 3>(0)
+const categoryError = ref('')
+const categoryCache = new Map<string, BusinessCategory[]>()
+let categoryRequestId = 0
+const orders = ref<BusinessOrder[]>([])
+const selectedOrder = ref<BusinessOrder | null>(null)
+const orderKeyword = ref('')
+const orderFilter = ref<'all' | 'active' | 'finished'>('all')
+const orderFilters: Array<{ key: 'all' | 'active' | 'finished'; label: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'active', label: '进行中' },
+  { key: 'finished', label: '已结束' },
+]
+const finishedStatusPattern = /已取消|已完结|已完成|审核拒绝|已买断/
+const filteredOrders = computed(() => {
+  const keyword = orderKeyword.value.trim().toLowerCase()
+  return orders.value.filter((order) => {
+    const matchesKeyword = !keyword || `${order.title} ${order.id}`.toLowerCase().includes(keyword)
+    const finished = finishedStatusPattern.test(order.status)
+    const matchesStatus = orderFilter.value === 'all' || (orderFilter.value === 'finished' ? finished : !finished)
+    return matchesKeyword && matchesStatus
+  })
+})
+const selectedCompareProducts = ref<BusinessProduct[]>([])
+const selectedIds = computed(() => selectedCompareProducts.value.map((product) => product.id))
+const selectedConsultProducts = ref<BusinessProduct[]>([])
+const selectedConsultIds = computed(() => selectedConsultProducts.value.map((product) => product.id))
+const selectedConsultCategoryPath = ref('')
+const compareSource = ref<CompareProductSource>('recommend')
+const compareLoading = ref(false)
+const compareError = ref('')
+const compareKeyword = ref('')
+const compareRootCategories = ref<BusinessCategory[]>([])
+const compareLeafCategories = ref<Array<BusinessCategory & { pathName: string }>>([])
+const selectedCompareRootId = ref('')
+const selectedCompareCategoryId = ref('')
+
+const title = computed(() => props.mode === 'compare' ? '请选择要对比的商品' : props.mode === 'select' ? '选择想租的商品分类' : props.mode === 'consult' ? '选择想咨询的商品' : '请选择想要咨询的订单')
+
+onMounted(async () => {
+  try {
+    if (props.mode === 'compare') {
+      const [recommended, roots] = await Promise.all([
+        fetchCompareProducts(),
+        loadCategories('0'),
+      ])
+      products.value = recommended
+      compareRootCategories.value = roots
+    }
+    else if (props.mode === 'consult') {
+      rootCategories.value = await loadCategories('0')
+      if (rootCategories.value[0]) void chooseRoot(rootCategories.value[0])
+    }
+    else if (props.mode === 'select') {
+      rootCategories.value = await loadCategories('0')
+      if (rootCategories.value[0]) void chooseRoot(rootCategories.value[0])
+    }
+    else orders.value = await fetchOrders()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '数据加载失败'
+  } finally {
+    loading.value = false
+  }
+})
+
+async function loadCategories(parentId: string): Promise<BusinessCategory[]> {
+  const cached = categoryCache.get(parentId)
+  if (cached) return cached
+  const items = await fetchCategories(parentId)
+  categoryCache.set(parentId, items)
+  return items
+}
+
+async function chooseRoot(category: BusinessCategory) {
+  if (category.isLeaf) {
+    submitCategory(category)
+    return
+  }
+  selectedRoot.value = category
+  selectedSecond.value = null
+  secondCategories.value = []
+  thirdCategoriesByParent.value = {}
+  categoryError.value = ''
+  const requestId = ++categoryRequestId
+  categoryLoadingLevel.value = 2
+  try {
+    const items = await loadCategories(category.id)
+    if (requestId !== categoryRequestId) return
+    secondCategories.value = items
+    if (!items.length) submitCategory(category)
+    const childEntries = await Promise.all(items.filter((item) => !item.isLeaf).map(async (item) => {
+      const children = item.children.length ? item.children : await loadCategories(item.id)
+      return [item.id, children] as const
+    }))
+    if (requestId !== categoryRequestId) return
+    thirdCategoriesByParent.value = Object.fromEntries(childEntries)
+  } catch (cause) {
+    if (requestId === categoryRequestId) categoryError.value = cause instanceof Error ? cause.message : '分类加载失败'
+  } finally {
+    if (requestId === categoryRequestId) categoryLoadingLevel.value = 0
+  }
+}
+
+function submitChild(category: BusinessCategory, parent: BusinessCategory) {
+  selectedSecond.value = parent
+  submitCategory(category)
+}
+
+async function submitCategory(category: BusinessCategory) {
+  const parents = [selectedRoot.value, selectedSecond.value]
+    .filter((item): item is BusinessCategory => Boolean(item) && item?.id !== category.id)
+    .map((item) => item.name)
+  const context = parents.length ? `（${parents.join(' > ')}）` : ''
+  if (props.mode === 'consult') {
+    selectedConsultCategoryPath.value = [...parents, category.name].join(' > ')
+    await loadCompareProducts({ source: 'category', categoryId: category.id })
+    return
+  }
+  emit('submit', `我想租${category.name}${context}，请帮我推荐`)
+}
+
+function resetConsultCategory() {
+  selectedConsultCategoryPath.value = ''
+  products.value = []
+  compareError.value = ''
+  selectedSecond.value = null
+}
+
+async function showCompareSource(source: CompareProductSource) {
+  if (source === 'search') {
+    compareSource.value = source
+    return
+  }
+  if (source === 'category') {
+    compareSource.value = source
+    return
+  }
+  if (source === 'similar') {
+    const first = selectedCompareProducts.value[0]
+    if (!first) return
+    compareSource.value = source
+    await loadCompareProducts({ source, keyword: first.title })
+    return
+  }
+  compareSource.value = source
+  await loadCompareProducts({ source })
+}
+
+async function loadCompareProducts(params: {
+  source: CompareProductSource
+  keyword?: string
+  categoryId?: string
+}) {
+  compareLoading.value = true
+  compareError.value = ''
+  try {
+    products.value = await fetchCompareProducts(params)
+  } catch (cause) {
+    compareError.value = cause instanceof Error ? cause.message : '商品加载失败'
+    products.value = []
+  } finally {
+    compareLoading.value = false
+  }
+}
+
+async function searchCompareProducts() {
+  const keyword = compareKeyword.value.trim()
+  if (!keyword) return
+  await loadCompareProducts({ source: 'search', keyword })
+}
+
+async function changeCompareRoot() {
+  selectedCompareCategoryId.value = ''
+  compareLeafCategories.value = []
+  if (!selectedCompareRootId.value) return
+  compareLoading.value = true
+  compareError.value = ''
+  try {
+    const seconds = await loadCategories(selectedCompareRootId.value)
+    const groups = await Promise.all(seconds.map(async (second) => {
+      if (second.isLeaf) return [{ ...second, pathName: second.name }]
+      const children = second.children.length ? second.children : await loadCategories(second.id)
+      return children.map((child) => ({ ...child, pathName: `${second.name} / ${child.name}` }))
+    }))
+    compareLeafCategories.value = groups.flat()
+  } catch (cause) {
+    compareError.value = cause instanceof Error ? cause.message : '分类加载失败'
+  } finally {
+    compareLoading.value = false
+  }
+}
+
+async function changeCompareCategory() {
+  if (!selectedCompareCategoryId.value) return
+  await loadCompareProducts({ source: 'category', categoryId: selectedCompareCategoryId.value })
+}
+
+function toggleProduct(product: BusinessProduct) {
+  if (selectedIds.value.includes(product.id)) {
+    selectedCompareProducts.value = selectedCompareProducts.value.filter((selected) => selected.id !== product.id)
+  } else if (selectedCompareProducts.value.length < 2) {
+    selectedCompareProducts.value.push(product)
+  }
+}
+
+function removeCompareProduct(id: string) {
+  selectedCompareProducts.value = selectedCompareProducts.value.filter((product) => product.id !== id)
+}
+
+function compareSelected() {
+  const selected = selectedCompareProducts.value
+  if (selected.length !== 2) return
+  const [a, b] = selected
+  // 气泡只显示「请对比以下两款商品」+ 两张卡片；两款商品明细由 App.vue 拼进发往后端的消息，供 AI 取用
+  emit('submit', '请对比以下两款商品', { compare: { a, b } })
+}
+
+function toggleConsultProduct(product: BusinessProduct) {
+  if (selectedConsultIds.value.includes(product.id)) {
+    selectedConsultProducts.value = selectedConsultProducts.value.filter((selected) => selected.id !== product.id)
+  } else if (selectedConsultProducts.value.length < 6) {
+    selectedConsultProducts.value.push(product)
+  }
+}
+
+function removeConsultProduct(id: string) {
+  selectedConsultProducts.value = selectedConsultProducts.value.filter((product) => product.id !== id)
+}
+
+function consultSelected() {
+  if (!selectedConsultProducts.value.length) return
+  emit('consult', [...selectedConsultProducts.value])
+  selectedConsultProducts.value = []
+}
+
+function consultOrder(topic: string) {
+  const order = selectedOrder.value
+  if (!order) return
+  const details = [
+    `订单号：${order.id}`,
+    `商品：${order.title}`,
+    order.status ? `当前状态：${order.status}` : '',
+    order.specification ? `规格/租期：${order.specification}` : '',
+    order.rentalAmount ? `总租金：${order.rentalAmount}元` : '',
+    order.unpaidBillCount ? `未支付账单：${order.unpaidBillCount}期` : '',
+  ].filter(Boolean).join('；')
+  emit('submit', `我想咨询“${topic}”。${details}。请基于以上订单信息回答；缺少的信息请明确说明，不要猜测。`)
+}
+</script>
+
+<template>
+  <div class="business-layer" @click.self="emit('close')">
+    <section class="business-panel" :class="`mode-${mode}`" :aria-label="title">
+      <header class="business-header">
+        <h2>{{ title }}</h2>
+        <button type="button" aria-label="关闭" title="关闭" @click="emit('close')"><X :size="24" /></button>
+      </header>
+
+      <div v-if="loading" class="business-state"><LoaderCircle :size="24" />正在加载...</div>
+      <div v-else-if="error" class="business-state error">{{ error }}</div>
+
+      <div v-else-if="mode === 'select' || (mode === 'consult' && !selectedConsultCategoryPath)" class="category-cascade">
+        <p class="category-hint">{{ mode === 'consult' ? '先选择具体分类，再挑选需要咨询的商品' : '选择具体分类，为你匹配更合适的租赁商品' }}</p>
+        <div class="category-browser">
+          <nav class="category-nav" aria-label="一级分类">
+            <button
+              v-for="category in rootCategories"
+              :key="category.id"
+              type="button"
+              :class="{ active: selectedRoot?.id === category.id }"
+              @click="chooseRoot(category)"
+            >
+              {{ category.name }}
+            </button>
+          </nav>
+
+          <section class="category-content" aria-label="具体分类">
+            <header v-if="selectedRoot" class="category-content-header">
+              <strong>{{ selectedRoot.name }}</strong>
+              <span>请选择具体分类</span>
+            </header>
+            <div v-if="categoryLoadingLevel === 2" class="category-loading">
+              <LoaderCircle :size="20" />分类加载中
+            </div>
+            <div v-else-if="selectedRoot" class="category-groups">
+              <article v-for="category in secondCategories" :key="category.id" class="category-group">
+                <h3>{{ category.name }}</h3>
+                <div v-if="category.isLeaf" class="category-card-grid">
+                  <button type="button" @click="submitCategory(category)">
+                    <span class="category-image-placeholder">{{ category.name.slice(0, 1) }}</span>
+                    <span>{{ category.name }}</span>
+                  </button>
+                </div>
+                <div v-else class="category-card-grid">
+                  <button
+                    v-for="child in thirdCategoriesByParent[category.id] ?? []"
+                    :key="child.id"
+                    type="button"
+                    @click="submitChild(child, category)"
+                  >
+                    <img v-if="child.imageUrl" :src="child.imageUrl" alt="" />
+                    <span v-else class="category-image-placeholder">{{ child.name.slice(0, 1) }}</span>
+                    <span>{{ child.name }}</span>
+                  </button>
+                  <p v-if="!(thirdCategoriesByParent[category.id] ?? []).length" class="category-group-empty">
+                    暂无分类
+                  </p>
+                </div>
+              </article>
+              <p v-if="!secondCategories.length" class="category-placeholder">该分类下暂无更多分类</p>
+            </div>
+            <p v-else class="category-placeholder">请选择左侧分类</p>
+          </section>
+        </div>
+        <p v-if="categoryError" class="category-error">{{ categoryError }}</p>
+        <p v-if="!rootCategories.length" class="business-empty">暂无可选分类</p>
+      </div>
+
+      <div v-else-if="mode === 'compare'" class="compare-workspace">
+        <div class="compare-source-tabs" role="tablist" aria-label="商品来源">
+          <button type="button" :class="{ active: compareSource === 'recommend' }" @click="showCompareSource('recommend')">推荐</button>
+          <button type="button" :class="{ active: compareSource === 'category' }" @click="showCompareSource('category')">分类</button>
+          <button type="button" :class="{ active: compareSource === 'search' }" @click="showCompareSource('search')">搜索</button>
+          <button type="button" :disabled="!selectedCompareProducts.length" :class="{ active: compareSource === 'similar' }" @click="showCompareSource('similar')">找同款</button>
+        </div>
+
+        <form v-if="compareSource === 'search'" class="compare-search" @submit.prevent="searchCompareProducts">
+          <label><Search :size="17" /><input v-model="compareKeyword" type="search" placeholder="输入品牌或商品名，如小米15" /></label>
+          <button type="submit" :disabled="!compareKeyword.trim()">搜索</button>
+        </form>
+
+        <div v-else-if="compareSource === 'category'" class="compare-category-filter">
+          <select v-model="selectedCompareRootId" aria-label="一级分类" @change="changeCompareRoot">
+            <option value="">选择一级分类</option>
+            <option v-for="category in compareRootCategories" :key="category.id" :value="category.id">{{ category.name }}</option>
+          </select>
+          <select v-model="selectedCompareCategoryId" aria-label="具体分类" :disabled="!compareLeafCategories.length" @change="changeCompareCategory">
+            <option value="">选择具体分类</option>
+            <option v-for="category in compareLeafCategories" :key="category.id" :value="category.id">{{ category.pathName }}</option>
+          </select>
+        </div>
+
+        <p v-else-if="compareSource === 'recommend'" class="compare-source-tip">从当前推荐商品中选择两款进行对比</p>
+        <p v-else class="compare-source-tip">根据第一款商品查找同系列、不同规格或成色</p>
+
+        <div v-if="compareLoading" class="business-state compare-state"><LoaderCircle :size="22" />商品加载中...</div>
+        <div v-else-if="compareError" class="business-state error compare-state">{{ compareError }}</div>
+        <div v-else class="business-list compare-list">
+          <button v-for="product in products" :key="product.id" class="business-product" type="button" @click="toggleProduct(product)">
+            <img v-if="product.image" :src="product.image" :alt="product.title" />
+            <span v-else class="business-image-empty"></span>
+            <span class="business-product-main">
+              <strong>{{ product.title }}</strong>
+              <span class="business-tags">
+                <i v-if="product.condition">{{ product.condition }}</i>
+                <i v-if="product.memory">{{ product.memory }}</i>
+                <i v-if="product.color">{{ product.color }}</i>
+                <i v-for="tag in product.tags" :key="tag">{{ tag }}</i>
+              </span>
+              <span v-if="product.dailyPrice !== '0'" class="business-price">¥{{ product.dailyPrice }}<small>/天</small><em v-if="product.rentCount">{{ product.rentCount }}人租过</em></span>
+              <span v-else class="business-price-pending">选择后由 AI 补充租金对比</span>
+            </span>
+            <span class="business-check" :class="{ selected: selectedIds.includes(product.id) }"><Check v-if="selectedIds.includes(product.id)" :size="18" /></span>
+          </button>
+          <p v-if="!products.length" class="business-empty">当前来源暂无可对比商品，请尝试搜索其他关键词</p>
+        </div>
+      </div>
+
+      <div v-else-if="mode === 'consult'" class="consult-workspace">
+        <div class="consult-category-heading">
+          <span><small>当前分类</small><strong>{{ selectedConsultCategoryPath }}</strong></span>
+          <button type="button" @click="resetConsultCategory">重选分类</button>
+        </div>
+        <p class="compare-source-tip">可选择多个商品一起咨询，最多 6 款</p>
+
+        <div v-if="compareLoading" class="business-state compare-state"><LoaderCircle :size="22" />商品加载中...</div>
+        <div v-else-if="compareError" class="business-state error compare-state">{{ compareError }}</div>
+        <div v-else class="business-list compare-list">
+          <button v-for="product in products" :key="product.id" class="business-product" type="button" @click="toggleConsultProduct(product)">
+            <img v-if="product.image" :src="product.image" :alt="product.title" />
+            <span v-else class="business-image-empty"></span>
+            <span class="business-product-main">
+              <strong>{{ product.title }}</strong>
+              <span class="business-tags">
+                <i v-if="product.condition">{{ product.condition }}</i>
+                <i v-if="product.memory">{{ product.memory }}</i>
+                <i v-if="product.color">{{ product.color }}</i>
+                <i v-for="tag in product.tags" :key="tag">{{ tag }}</i>
+              </span>
+              <span v-if="product.dailyPrice !== '0'" class="business-price">¥{{ product.dailyPrice }}<small>/天</small><em v-if="product.rentCount">{{ product.rentCount }}人租过</em></span>
+              <span v-else class="business-price-pending">选择后由 AI 补充租金</span>
+            </span>
+            <span class="business-check" :class="{ selected: selectedConsultIds.includes(product.id) }"><Check v-if="selectedConsultIds.includes(product.id)" :size="18" /></span>
+          </button>
+          <p v-if="!products.length" class="business-empty">该分类下暂无可咨询商品，请重新选择其他分类</p>
+        </div>
+      </div>
+
+      <div v-else class="orders-workspace">
+        <div class="order-toolbar">
+          <label><Search :size="16" /><input v-model="orderKeyword" type="search" placeholder="搜索商品或订单号" /></label>
+          <div class="order-filter" role="tablist" aria-label="订单状态">
+            <button v-for="filter in orderFilters" :key="filter.key" type="button" :class="{ active: orderFilter === filter.key }" @click="orderFilter = filter.key">
+              {{ filter.label }}
+            </button>
+          </div>
+        </div>
+
+        <div class="business-list order-list">
+          <button v-for="order in filteredOrders" :key="order.id" class="business-order" :class="{ selected: selectedOrder?.id === order.id }" type="button" @click="selectedOrder = order">
+            <img v-if="order.image" :src="order.image" :alt="order.title" />
+            <span v-else class="business-image-empty"></span>
+            <span class="order-main">
+              <strong>{{ order.title }}</strong>
+              <small>{{ order.specification || `订单号：${order.id}` }}</small>
+              <span class="order-meta"><b v-if="order.rentalAmount">总租金 ¥{{ order.rentalAmount }}</b><i>尾号 {{ order.id.slice(-6) }}</i></span>
+            </span>
+            <span class="order-status">{{ order.status }}</span>
+          </button>
+          <p v-if="!filteredOrders.length" class="business-empty">{{ orders.length ? '没有符合条件的订单' : '暂无可咨询订单' }}</p>
+        </div>
+
+        <footer v-if="selectedOrder" class="order-actions">
+          <div class="order-actions-heading">
+            <span>咨询「{{ selectedOrder.title }}」</span>
+            <button type="button" aria-label="取消选择" @click="selectedOrder = null"><X :size="16" /></button>
+          </div>
+          <div class="order-action-grid">
+            <button type="button" @click="consultOrder('查询订单进度')"><strong>订单进度</strong><small>审核、发货与收货</small></button>
+            <button type="button" @click="consultOrder('租金与账单')"><strong>租金账单</strong><small>{{ selectedOrder.unpaidBillCount ? `有 ${selectedOrder.unpaidBillCount} 期未支付` : '费用与还款问题' }}</small></button>
+            <button v-if="selectedOrder.canRelet" type="button" @click="consultOrder('如何续租')"><strong>申请续租</strong><small>了解续租条件和费用</small></button>
+            <button v-if="selectedOrder.canReturn" type="button" @click="consultOrder('如何归还商品')"><strong>归还商品</strong><small>归还流程与物流</small></button>
+            <button v-if="selectedOrder.canBuyout" type="button" @click="consultOrder('如何买断商品')"><strong>申请买断</strong><small>查看买断条件</small></button>
+            <button type="button" @click="consultOrder('售后与订单异常')"><strong>{{ selectedOrder.hasAfterSale ? '查看售后' : '售后问题' }}</strong><small>异常、维修与客服</small></button>
+          </div>
+        </footer>
+      </div>
+
+      <footer v-if="mode === 'compare'" class="compare-footer">
+        <div class="compare-slots">
+          <div v-for="slot in 2" :key="slot" class="compare-slot" :class="{ filled: selectedCompareProducts[slot - 1] }">
+            <template v-if="selectedCompareProducts[slot - 1]">
+              <img :src="selectedCompareProducts[slot - 1].image" alt="" />
+              <span>{{ selectedCompareProducts[slot - 1].title }}</span>
+              <button type="button" aria-label="移除对比商品" @click="removeCompareProduct(selectedCompareProducts[slot - 1].id)"><X :size="12" /></button>
+            </template>
+            <template v-else><b>+</b><span>选择商品{{ slot }}</span></template>
+          </div>
+        </div>
+        <button class="compare-submit" type="button" :disabled="selectedIds.length !== 2" @click="compareSelected">开始对比</button>
+      </footer>
+      <footer v-if="mode === 'consult'" class="compare-footer">
+        <div v-if="selectedConsultProducts.length" class="consult-slots">
+          <div v-for="product in selectedConsultProducts" :key="product.id" class="compare-slot filled">
+            <img :src="product.image" alt="" />
+            <span>{{ product.title }}</span>
+            <button type="button" aria-label="移除咨询商品" @click="removeConsultProduct(product.id)"><X :size="12" /></button>
+          </div>
+        </div>
+        <div v-else class="compare-slot">
+          <b>?</b><span>选择商品进行咨询（可多选，最多 6 款）</span>
+        </div>
+        <button class="compare-submit" type="button" :disabled="!selectedConsultProducts.length" @click="consultSelected">咨询{{ selectedConsultProducts.length || '' }}个商品</button>
+      </footer>
+    </section>
+  </div>
+</template>

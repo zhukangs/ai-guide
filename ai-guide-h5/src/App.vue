@@ -1,0 +1,985 @@
+<script setup lang="ts">
+import {
+  ArrowUp,
+  BarChart3,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleHelp,
+  Headphones,
+  Heart,
+  History,
+  PackageSearch,
+  Plus,
+  RefreshCw,
+  Search,
+  ShoppingBag,
+  Sparkles,
+  Square,
+  SquarePen,
+  Trash2,
+  X,
+  UserRound,
+  ThumbsUp,
+  ThumbsDown,
+  Star,
+  ShieldCheck,
+  TicketPercent,
+} from '@lucide/vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { deleteChatSession, getChatSession, listChatSessions, streamChatMessage } from './api/chat'
+import { getPublicConfig, type PublicShortcut } from './api/config'
+import { submitFeedback } from './api/feedback'
+import type { BusinessProduct } from './api/business'
+import ProductCard from './components/ProductCard.vue'
+import ComparisonView from './components/ComparisonView.vue'
+import BusinessPanel from './components/BusinessPanel.vue'
+import RecommendationGuide from './components/RecommendationGuide.vue'
+import CouponCards from './components/CouponCards.vue'
+import logoUrl from './assets/logo.png'
+import aiGuideIpUrl from './assets/ai-guide-ip.webp'
+import type { AttachedProduct, ChatMessage, ChatResponse, CompareAnalysis, ComparePair, HistorySession, Product } from './types/chat'
+import { renderMarkdown } from './utils/markdown'
+import { buildMessageSegments } from './utils/messageSegments'
+
+const SESSION_KEY = 'ai-guide-session-id'
+const CLIENT_KEY = 'ai-guide-client-id'
+const PRODUCT_RANKING_URL = import.meta.env.VITE_PRODUCT_RANKING_URL ?? ''
+
+function createClientId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  const bytes = new Uint8Array(16)
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes)
+  } else {
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = Math.floor(Math.random() * 256)
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
+const quickQuestions = ref([
+  '想租一台适合办公的轻薄本',
+  '学生党打游戏，预算每天 10 元',
+  '推荐一部拍 vlog 清晰的手机',
+  '对比两款商品的租金和租期',
+])
+const questionDisplayCount=3
+const questionPage=ref(0)
+const questionScroller=ref<HTMLElement|null>(null)
+const shortcutBar=ref<HTMLElement|null>(null)
+const questionPages=computed(()=>{const pages:string[][]=[];for(let index=0;index<quickQuestions.value.length;index+=questionDisplayCount)pages.push(quickQuestions.value.slice(index,index+questionDisplayCount));return pages})
+async function rotateQuestions(){
+  const scroller=questionScroller.value
+  if(!scroller||questionPages.value.length<2)return
+  questionPage.value=(questionPage.value+1)%questionPages.value.length
+  await nextTick()
+  const target=scroller.children[questionPage.value] as HTMLElement|undefined
+  if(!target)return
+  // scrollIntoView 会连带滚动页面祖先；这里只移动问题列表自身。
+  scroller.scrollTo({left:target.offsetLeft-scroller.offsetLeft,behavior:'smooth'})
+}
+function syncQuestionPage(){const scroller=questionScroller.value;if(!scroller)return;const pages=Array.from(scroller.children) as HTMLElement[];let nearest=0,distance=Number.POSITIVE_INFINITY;pages.forEach((page,index)=>{const current=Math.abs((page.offsetLeft-scroller.offsetLeft)-scroller.scrollLeft);if(current<distance){distance=current;nearest=index}});questionPage.value=nearest}
+type BannerView={title?:string;image_url:string;link_url?:string;enabled?:boolean}
+const banners=ref<BannerView[]>([]),bannersEnabled=ref(false),bannerIndex=ref(0)
+let bannerTimer:number|undefined
+const guideSectionEnabled=ref(true)
+const guideSectionTitle=ref('AI 帮你选')
+const guideTags=ref(['商务办公','旅行拍摄','日常通勤','游戏娱乐','学生学习','直播设备','短期出差','家庭娱乐'])
+
+type ShortcutView = PublicShortcut & { iconComponent: typeof Sparkles }
+const iconMap: Record<string, typeof Sparkles> = { BarChart3, PackageSearch, CircleHelp, Headphones, ShoppingBag, Heart, Sparkles, Star, Search, TicketPercent }
+const defaultShortcuts: ShortcutView[] = [
+  { id: 1, name: '商品榜单', icon: 'BarChart3', iconComponent: BarChart3, action_type: 'url', action_value: PRODUCT_RANKING_URL, sort: 1 },
+  { id: 2, name: '商品推荐', icon: 'PackageSearch', iconComponent: PackageSearch, action_type: 'panel', action_value: 'select', sort: 2 },
+  { id: 3, name: '商品对比', icon: 'CircleHelp', iconComponent: CircleHelp, action_type: 'panel', action_value: 'compare', sort: 3 },
+  { id: 4, name: '商品咨询', icon: 'Search', iconComponent: Search, action_type: 'panel', action_value: 'consult', sort: 4 },
+  { id: 5, name: '优惠活动', icon: 'TicketPercent', iconComponent: TicketPercent, action_type: 'chat', action_value: 'coupons', sort: 5 },
+  { id: 6, name: '联系客服', icon: 'Headphones', iconComponent: Headphones, action_type: 'chat', action_value: '联系客服', sort: 6 },
+  { id: 7, name: '订单咨询', icon: 'ShoppingBag', iconComponent: ShoppingBag, action_type: 'panel', action_value: 'orders', sort: 7 },
+  { id: 8, name: '猜你喜欢', icon: 'Heart', iconComponent: Heart, action_type: 'chat', action_value: '猜你喜欢', sort: 8 },
+  { id: 9, name: '服务评价', icon: 'Star', iconComponent: Star, action_type: 'panel', action_value: 'feedback', sort: 9 },
+]
+const shortcuts = ref<ShortcutView[]>(defaultShortcuts)
+const welcomeTitle = ref('你好，我是机汤 AI')
+const welcomeCopy = ref('说说用途、预算和租期，我会从真实商品中帮你挑选。')
+
+const input = ref('')
+const selectedGuideTags = ref<string[]>([])
+const guideDraft = ref('')
+const sessionId = ref(localStorage.getItem(SESSION_KEY) ?? '')
+const clientId = ref(localStorage.getItem(CLIENT_KEY) ?? createClientId())
+const messages = ref<ChatMessage[]>([])
+const isSending = ref(false)
+const errorMessage = ref('')
+const lastQuestion = ref('')
+const abortController = ref<AbortController | null>(null)
+const messageList = ref<HTMLElement | null>(null)
+const composerInput = ref<HTMLTextAreaElement | null>(null)
+const attachedScroller = ref<HTMLElement | null>(null)
+let attachedTouchStartX = 0
+let attachedTouchScrollLeft = 0
+const messageProductTouches = new WeakMap<HTMLElement, { startX: number; scrollLeft: number }>()
+const historyOpen = ref(false)
+const profileOpen = ref(false)
+const profileInfo = ref<'help'|'privacy'|null>(null)
+const evaluationOpen = ref(false)
+const evaluationDone = ref(false)
+let evalDoneTimer: number | undefined
+const feedbackTimers = new Map<string, number>()
+const evaluationRating = ref<'satisfied'|'unsatisfied'|''>('')
+const evaluationTags = ref<string[]>([])
+const evaluationComment = ref('')
+const feedbackSubmitting = ref(false)
+const historyLoading = ref(false)
+const historyError = ref('')
+const historySessions = ref<HistorySession[]>([])
+const businessPanel = ref<'compare' | 'select' | 'orders' | 'consult' | null>(null)
+const attachedProducts = ref<AttachedProduct[]>([])
+const recommendationActive = ref(false)
+
+const hasConversation = computed(() => messages.value.length > 0)
+const canSend = computed(() => input.value.trim().length > 0 && !isSending.value)
+
+function startAttachedScroll(event: TouchEvent) {
+  const touch = event.touches[0]
+  if (!touch || !attachedScroller.value) return
+  attachedTouchStartX = touch.clientX
+  attachedTouchScrollLeft = attachedScroller.value.scrollLeft
+}
+
+function moveAttachedScroll(event: TouchEvent) {
+  const touch = event.touches[0]
+  const scroller = attachedScroller.value
+  if (!touch || !scroller) return
+  scroller.scrollLeft = attachedTouchScrollLeft + attachedTouchStartX - touch.clientX
+}
+
+function startMessageProductScroll(event: TouchEvent) {
+  const scroller = event.currentTarget as HTMLElement | null
+  const touch = event.touches[0]
+  if (!scroller || !touch) return
+  messageProductTouches.set(scroller, { startX: touch.clientX, scrollLeft: scroller.scrollLeft })
+}
+
+function moveMessageProductScroll(event: TouchEvent) {
+  const scroller = event.currentTarget as HTMLElement | null
+  const touch = event.touches[0]
+  if (!scroller || !touch) return
+  const state = messageProductTouches.get(scroller)
+  if (!state) return
+  scroller.scrollLeft = state.scrollLeft + state.startX - touch.clientX
+}
+
+async function toggleGuideTag(tag: string) {
+  selectedGuideTags.value = selectedGuideTags.value.includes(tag)
+    ? selectedGuideTags.value.filter((item) => item !== tag)
+    : [...selectedGuideTags.value, tag]
+  const nextDraft = selectedGuideTags.value.length
+    ? `我想租适合${selectedGuideTags.value.join('、')}的商品，请帮我推荐`
+    : ''
+  let customText = input.value
+  if (guideDraft.value && customText.includes(guideDraft.value)) {
+    customText = customText.replace(guideDraft.value, '').replace(/^[；\s]+|[；\s]+$/g, '')
+  }
+  input.value = [customText, nextDraft].filter(Boolean).join('；')
+  guideDraft.value = nextDraft
+  await nextTick()
+  composerInput.value?.focus()
+}
+
+onMounted(async () => {
+  if (typeof history !== 'undefined' && 'scrollRestoration' in history) history.scrollRestoration = 'manual'
+  updateAppHeight()
+  window.addEventListener('resize', updateAppHeight)
+  localStorage.setItem(CLIENT_KEY, clientId.value)
+  try {
+    const config = await getPublicConfig()
+    welcomeTitle.value = config.welcome.title
+    welcomeCopy.value = config.welcome.copy
+    if(config.quick_questions?.length)quickQuestions.value=config.quick_questions.slice(0,9)
+    guideSectionEnabled.value=config.guide_section_enabled!==false
+    guideSectionTitle.value=config.guide_section_title||'AI 帮你选'
+    if(config.guide_tags?.length)guideTags.value=config.guide_tags
+    bannersEnabled.value=Boolean(config.banners_enabled)
+    banners.value=(config.banners||[]).filter(item=>item.enabled!==false&&item.image_url)
+    if(bannersEnabled.value&&banners.value.length>1)bannerTimer=window.setInterval(()=>bannerIndex.value=(bannerIndex.value+1)%banners.value.length,4500)
+    shortcuts.value = config.shortcuts.map((shortcut) => ({
+      ...shortcut,
+      name: shortcut.action_value === 'select' ? '商品推荐' : shortcut.name,
+      iconComponent: iconMap[shortcut.icon] ?? Sparkles,
+    }))
+  } catch {
+    // Keep local defaults so a temporary configuration outage never blocks chat.
+  }
+  if (sessionId.value) {
+    try {
+      await restoreSession(sessionId.value)
+    } catch {
+      sessionId.value = ''
+      localStorage.removeItem(SESSION_KEY)
+    }
+  }
+  // 快捷入口每次进页面都从最左开始，覆盖浏览器恢复的上次横向滚动位置
+  await nextTick()
+  resetShortcutBar()
+  window.addEventListener('load', resetShortcutBar, { once: true })
+})
+onUnmounted(()=>{if(bannerTimer)window.clearInterval(bannerTimer);window.removeEventListener('resize',updateAppHeight)})
+
+function updateAppHeight(){document.documentElement.style.setProperty('--app-height',`${window.innerHeight}px`)}
+
+async function scrollToLatest(behavior: ScrollBehavior = 'smooth') {
+  await nextTick()
+  const list = messageList.value
+  if (!list) return
+  list.scrollTo({ top: list.scrollHeight, behavior })
+}
+
+function resetShortcutBar(){const el=shortcutBar.value;if(el&&el.scrollLeft>0)el.scrollLeft=0}
+
+function createStreamRenderer(append: (chunk: string) => void) {
+  const queue: string[] = []
+  let timer: number | null = null
+  let finished = false
+  let resolveFinished: (() => void) | null = null
+
+  const stopTimer = () => {
+    if (timer !== null) window.clearInterval(timer)
+    timer = null
+  }
+  const completeIfDrained = () => {
+    if (!finished || queue.length) return
+    stopTimer()
+    resolveFinished?.()
+    resolveFinished = null
+  }
+  const start = () => {
+    if (timer !== null) return
+    timer = window.setInterval(() => {
+      if (!queue.length) {
+        completeIfDrained()
+        return
+      }
+      const batchSize = queue.length > 120 ? 4 : 2
+      append(queue.splice(0, batchSize).join(''))
+      completeIfDrained()
+    }, 24)
+  }
+
+  return {
+    enqueue(chunk: string) {
+      queue.push(...Array.from(chunk))
+      start()
+    },
+    finish() {
+      finished = true
+      if (!queue.length) {
+        stopTimer()
+        return Promise.resolve()
+      }
+      return new Promise<void>((resolve) => {
+        resolveFinished = resolve
+        start()
+      })
+    },
+    cancel() {
+      queue.length = 0
+      finished = true
+      stopTimer()
+      resolveFinished?.()
+      resolveFinished = null
+    },
+  }
+}
+
+async function submit(
+  question = input.value,
+  compare?: ComparePair,
+  options?: { promptName?: string; interactionType?: 'recommendation'; recommendationGuide?: boolean },
+) {
+  const content = question.trim()
+  if (!content || isSending.value) return
+  const attached = attachedProducts.value
+  const compareAttached = compare ? [compare.a, compare.b].map(businessProductToAttached) : []
+  attachedProducts.value = []
+  // 商品咨询：携带商品列表；商品对比：用选中的两件商品作为卡片种子，让 [[PRODUCT:]] 标记能在回复里渲染
+  const seedProducts: Product[] | undefined = attached.length
+    ? attached
+    : compare
+      ? [compare.a, compare.b].map(businessProductToProduct)
+      : undefined
+  input.value = ''
+  selectedGuideTags.value = []
+  guideDraft.value = ''
+  lastQuestion.value = content
+  errorMessage.value = ''
+  messages.value.push({ id: createClientId(), role: 'user', content, products: seedProducts })
+  const assistantMessage = reactive<ChatMessage>({
+    id: createClientId(),
+    role: 'assistant',
+    content: '',
+    contentFormat: 'markdown',
+    streamStage: 'analyzing',
+    usedProductSearch: false,
+    products: seedProducts,
+    compare,
+    recommendationGuide: options?.recommendationGuide,
+  })
+  messages.value.push(assistantMessage)
+  isSending.value = true
+  abortController.value = new AbortController()
+  let lastStreamScrollAt = 0
+  let rawAssistantContent = ''
+  const streamRenderer = createStreamRenderer((chunk) => {
+    rawAssistantContent += chunk
+    assistantMessage.content = compare ? visibleCompareReply(rawAssistantContent) : rawAssistantContent
+    const now = Date.now()
+    if (now - lastStreamScrollAt >= 120) {
+      lastStreamScrollAt = now
+      void scrollToLatest()
+    }
+  })
+  const finalResponse = ref<ChatResponse | null>(null)
+  let streamCompleted = false
+  await scrollToLatest()
+
+  try {
+    await streamChatMessage(
+      {
+        message: content,
+        session_id: sessionId.value || undefined,
+        client_id: clientId.value,
+        ...(compare
+          ? { attached_product: compareAttached, prompt_name: '商品对比', interaction_type: 'compare' as const }
+          : attached.length
+          ? { attached_product: attached, prompt_name: '商品咨询', interaction_type: 'consult' as const }
+          : options?.promptName || recommendationActive.value
+          ? {
+              prompt_name: options?.promptName || '商品推荐',
+              ...(options?.interactionType ? { interaction_type: options.interactionType } : {}),
+            }
+          : {}),
+      },
+      {
+        onSession: (id) => {
+          sessionId.value = id
+          localStorage.setItem(SESSION_KEY, id)
+        },
+        onStage: (stage) => {
+          if (stage === 'completed') streamCompleted = true
+          else assistantMessage.streamStage = stage
+          if (stage === 'searching') assistantMessage.usedProductSearch = true
+          void scrollToLatest()
+        },
+        onDelta: (chunk) => {
+          streamRenderer.enqueue(chunk)
+        },
+        onProducts: (products) => {
+          const existing = assistantMessage.products ?? []
+          const seen = new Set(existing.map((product) => String(product.item_id)))
+          const merged = [...existing, ...products.filter((product) => !seen.has(String(product.item_id)))]
+          assistantMessage.products = recommendationActive.value ? merged.slice(0, 3) : merged
+        },
+        onResult: (response) => {
+          finalResponse.value = response
+        },
+      },
+      abortController.value.signal,
+    )
+    await streamRenderer.finish()
+    if (compare) {
+      assistantMessage.compareAnalysis = parseCompareAnalysis(rawAssistantContent)
+      assistantMessage.content = visibleCompareReply(rawAssistantContent)
+    }
+    await scrollToLatest()
+    if (streamCompleted) assistantMessage.streamStage = 'completed'
+    if (finalResponse.value) {
+      if (compare && finalResponse.value.compare_analysis) {
+        assistantMessage.compareAnalysis = finalResponse.value.compare_analysis
+      }
+      const toolProducts = finalResponse.value.products ?? []
+      const existing = assistantMessage.products ?? []
+      const seen = new Set(existing.map((p) => String(p.item_id)))
+      const merged = [...existing, ...toolProducts.filter((p) => !seen.has(String(p.item_id)))]
+      const visibleProducts = recommendationActive.value ? merged.slice(0, 3) : merged
+      assistantMessage.products = visibleProducts.length ? visibleProducts : undefined
+      assistantMessage.suggestions = finalResponse.value.suggestions
+      assistantMessage.coupons = finalResponse.value.coupons
+    }
+    if (!assistantMessage.content) assistantMessage.content = '暂时没有生成有效回答。'
+  } catch (error) {
+    streamRenderer.cancel()
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      assistantMessage.streamStage = undefined
+      if (!assistantMessage.content) {
+        messages.value = messages.value.filter((message) => message.id !== assistantMessage.id)
+      }
+      return
+    }
+    if (!assistantMessage.content) {
+      messages.value = messages.value.filter((message) => message.id !== assistantMessage.id)
+    }
+    errorMessage.value = error instanceof Error ? error.message : '网络开小差了，请稍后重试。'
+  } finally {
+    streamRenderer.cancel()
+    isSending.value = false
+    abortController.value = null
+    await scrollToLatest()
+  }
+}
+
+function stopGenerating() {
+  abortController.value?.abort()
+  isSending.value = false
+}
+
+async function startNewChat() {
+  abortController.value?.abort()
+  sessionId.value = ''
+  localStorage.removeItem(SESSION_KEY)
+  messages.value = []
+  attachedProducts.value = []
+  input.value = ''
+  selectedGuideTags.value = []
+  guideDraft.value = ''
+  recommendationActive.value = false
+  input.value = ''
+  errorMessage.value = ''
+  historyOpen.value = false
+}
+
+async function openHistory() {
+  historyOpen.value = true
+  historyLoading.value = true
+  historyError.value = ''
+  try {
+    historySessions.value = await listChatSessions(clientId.value)
+  } catch (error) {
+    historyError.value = error instanceof Error ? error.message : '历史会话加载失败'
+  } finally {
+    historyLoading.value = false
+  }
+}
+
+async function restoreSession(id: string) {
+  const detail = await getChatSession(id, clientId.value)
+  sessionId.value = detail.session_id
+  localStorage.setItem(SESSION_KEY, detail.session_id)
+  messages.value = detail.messages.map((message) => ({
+    id: message.id,
+    role: message.role,
+    content: message.content,
+    contentFormat: message.content_format === 'markdown' ? 'markdown' : 'plain_text',
+    products: message.products,
+    compare: message.compare,
+    compareAnalysis: message.compare_analysis,
+    recommendationGuide: message.recommendation_guide,
+    suggestions: message.suggestions,
+    coupons: message.coupons,
+  }))
+  recommendationActive.value = messages.value.some((message) => message.recommendationGuide)
+  errorMessage.value = ''
+  historyOpen.value = false
+  // 恢复长会话时直接定位到底部，避免从第一条消息逐屏播放滚动动画。
+  await scrollToLatest('auto')
+}
+
+async function removeSession(id: string) {
+  await deleteChatSession(id, clientId.value)
+  historySessions.value = historySessions.value.filter((session) => session.session_id !== id)
+  if (sessionId.value === id) await startNewChat()
+}
+
+function handleShortcut(shortcut: ShortcutView) {
+  if (shortcut.action_type === 'url' && shortcut.action_value) {
+    window.location.href = shortcut.action_value
+    return
+  }
+  if (shortcut.action_value === 'select') {
+    recommendationActive.value = true
+    void submit(
+      '帮我推荐商品',
+      undefined,
+      { promptName: '商品推荐', interactionType: 'recommendation', recommendationGuide: true },
+    )
+    return
+  }
+  if (shortcut.action_value === 'coupons') {
+    void submit('帮我看看当前有哪些值得关注的平台优惠活动', undefined, { promptName: '优惠活动' })
+    return
+  }
+  if (shortcut.action_type === 'panel' && ['select', 'compare', 'consult', 'orders'].includes(shortcut.action_value ?? '')) {
+    businessPanel.value = shortcut.action_value as 'select' | 'compare' | 'consult' | 'orders'
+    return
+  }
+  if(shortcut.action_type==='panel'&&shortcut.action_value==='feedback'){openEvaluation();return}
+  if (shortcut.action_type === 'chat') void submit(shortcut.action_value || shortcut.name)
+}
+
+function submitRecommendation(message: string) {
+  recommendationActive.value = true
+  void submit(message, undefined, { promptName: '商品推荐' })
+}
+
+async function focusRecommendationInput() {
+  await nextTick()
+  composerInput.value?.focus()
+}
+
+function submitFromBusinessPanel(message: string, payload?: { compare?: ComparePair }) {
+  businessPanel.value = null
+  void submit(message, payload?.compare)
+}
+
+function consultFromBusinessPanel(products: BusinessProduct[]) {
+  attachedProducts.value = products.map((product) => {
+    const specs = [product.condition, product.memory, product.color].filter(Boolean).join('、')
+    const context = [
+      `商品：${product.title}`,
+      `商品ID：${product.id}`,
+      product.itemNo ? `货号：${product.itemNo}` : '',
+      product.dailyPrice !== '0' ? `日租金：${product.dailyPrice}元` : '',
+      product.rentCount ? `${product.rentCount}人租过` : '',
+      specs ? `规格：${specs}` : '',
+    ].filter(Boolean).join('；')
+    return {
+      item_id: String(product.id),
+      title: product.title,
+      image_url: product.image,
+      daily_price: product.dailyPrice,
+      rent_period_text: product.tags?.[0],
+      tags: product.tags,
+      context,
+    } as AttachedProduct
+  })
+  businessPanel.value = null
+}
+
+function removeAttachedProduct(itemId: string | number) {
+  attachedProducts.value = attachedProducts.value.filter((product) => String(product.item_id) !== String(itemId))
+}
+
+/** 把业务侧商品转成消息里通用的 Product，用于商品对比等场景的卡片种子 */
+function businessProductToProduct(product: BusinessProduct): Product {
+  return {
+    item_id: String(product.id),
+    title: product.title,
+    image_url: product.image,
+    daily_price: product.dailyPrice,
+    rent_period_text: product.tags?.[0],
+    tags: product.tags,
+  }
+}
+
+function businessProductToAttached(product: BusinessProduct): AttachedProduct {
+  const specs = [product.condition, product.memory, product.color].filter(Boolean).join('、')
+  return {
+    ...businessProductToProduct(product),
+    context: [
+      `商品：${product.title}`,
+      `商品ID：${product.id}`,
+      product.itemNo ? `货号：${product.itemNo}` : '',
+      product.dailyPrice !== '0' ? `日租金：${product.dailyPrice}元` : '',
+      product.rentCount ? `${product.rentCount}人租过` : '',
+      specs ? `规格：${specs}` : '',
+      product.tags.length ? `标签：${product.tags.join('、')}` : '',
+    ].filter(Boolean).join('；'),
+    condition: product.condition,
+    memory: product.memory,
+    color: product.color,
+    rent_count: product.rentCount,
+    item_no: product.itemNo,
+  } as AttachedProduct
+}
+
+function visibleCompareReply(content: string): string {
+  const markerIndex = content.indexOf('[[COMPARE_ANALYSIS]]')
+  return (markerIndex >= 0 ? content.slice(0, markerIndex) : content).trimEnd()
+}
+
+function parseCompareAnalysis(content: string): CompareAnalysis | undefined {
+  const matched = content.match(/\[\[COMPARE_ANALYSIS\]\]([\s\S]*?)\[\[\/COMPARE_ANALYSIS\]\]/)
+  if (!matched) return undefined
+  try {
+    const raw = JSON.parse(matched[1].trim()) as Record<string, unknown>
+    const side = (value: unknown): 'a' | 'b' | 'tie' => value === 'a' || value === 'b' ? value : 'tie'
+    const short = (value: unknown, max = 80) => String(value ?? '').trim().slice(0, max)
+    const list = (value: unknown) => Array.isArray(value)
+      ? value.map((item) => short(item, 32)).filter(Boolean).slice(0, 3)
+      : []
+    const dimensions = Array.isArray(raw.dimensions)
+      ? raw.dimensions.slice(0, 4).map((item) => {
+          const row = item && typeof item === 'object' ? item as Record<string, unknown> : {}
+          return { label: short(row.label, 12), a: short(row.a, 36), b: short(row.b, 36), winner: side(row.winner) }
+        }).filter((row) => row.label && (row.a || row.b))
+      : []
+    return {
+      winner: side(raw.winner),
+      verdict: short(raw.verdict, 100),
+      aBestFor: short(raw.a_best_for, 60),
+      bBestFor: short(raw.b_best_for, 60),
+      aHighlights: list(raw.a_highlights),
+      bHighlights: list(raw.b_highlights),
+      dimensions,
+    }
+  } catch {
+    return undefined
+  }
+}
+
+function formatHistoryTime(timestamp: number) {
+  return new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    .format(new Date(timestamp * 1000))
+}
+
+function openProduct(product: Product) {
+  if (product.detail_url) {
+    window.location.href = product.detail_url
+  }
+}
+
+async function rateMessage(message:ChatMessage,rating:'like'|'dislike'){
+  if(message.feedback===rating)return
+  try{await submitFeedback({feedback_type:'message',session_id:sessionId.value,client_id:clientId.value,message_ref:message.id,rating,message_excerpt:message.content});message.feedback=rating;flashFeedback(message,'感谢反馈')}catch{errorMessage.value='评价提交失败，请稍后重试。'}
+}
+function flashFeedback(message:ChatMessage,text:string){
+  message.feedbackToast=text
+  window.clearTimeout(feedbackTimers.get(message.id))
+  feedbackTimers.set(message.id,window.setTimeout(()=>{message.feedbackToast=undefined;feedbackTimers.delete(message.id)},1600))
+}
+function openEvaluation(){evaluationDone.value=false;evaluationOpen.value=true}
+function closeEvaluation(){window.clearTimeout(evalDoneTimer);evaluationOpen.value=false;evaluationDone.value=false;evaluationRating.value='';evaluationTags.value=[];evaluationComment.value=''}
+async function submitServiceEvaluation(){if(!evaluationRating.value)return;feedbackSubmitting.value=true;try{await submitFeedback({feedback_type:'service',session_id:sessionId.value,client_id:clientId.value,rating:evaluationRating.value,tags:evaluationTags.value,comment:evaluationComment.value});evaluationDone.value=true;window.clearTimeout(evalDoneTimer);evalDoneTimer=window.setTimeout(closeEvaluation,1500)}catch{errorMessage.value='评价提交失败，请稍后重试。'}finally{feedbackSubmitting.value=false}}
+function toggleTag(tag:string){evaluationTags.value=evaluationTags.value.includes(tag)?evaluationTags.value.filter(x=>x!==tag):[...evaluationTags.value,tag]}
+function openBanner(banner:BannerView){if(banner.link_url)window.location.href=banner.link_url}
+
+function toggleProgress(message: ChatMessage) {
+  message.progressCollapsed = !message.progressCollapsed
+}
+</script>
+
+<template>
+  <main class="app-shell" :class="{ 'has-conversation': hasConversation }">
+    <header class="topbar">
+      <button class="icon-button" type="button" aria-label="个人设置" title="个人设置" @click="profileOpen=true">
+        <UserRound :size="21" />
+      </button>
+      <div class="brand-lockup">
+        <span class="brand-mark"><img :src="logoUrl" class="brand-logo" alt="机汤 AI" /></span>
+        <span>机汤 AI 导购</span>
+      </div>
+      <div class="topbar-actions">
+        <button class="icon-button" type="button" aria-label="新建会话" title="新建会话" @click="startNewChat">
+          <SquarePen :size="20" />
+        </button>
+        <button class="icon-button" type="button" aria-label="历史会话" title="历史会话" @click="openHistory">
+          <History :size="20" />
+        </button>
+      </div>
+    </header>
+
+    <section v-if="!hasConversation" class="welcome" aria-labelledby="welcome-title">
+      <div class="home-hero">
+        <div class="home-hero-copy">
+          <p class="eyebrow"><Sparkles :size="13" />智能租赁顾问</p>
+          <h1 id="welcome-title">{{ welcomeTitle }}</h1>
+          <p class="welcome-copy">{{ welcomeCopy }}</p>
+        </div>
+        <img :src="aiGuideIpUrl" class="home-ip" alt="机汤 AI 租赁顾问" />
+      </div>
+
+      <div class="discovery-panel"><div class="question-panel">
+        <h2><span><Sparkles :size="17" />试试这样问我</span><button v-if="questionPages.length>1" type="button" @click="rotateQuestions"><RefreshCw :size="13"/>换一换</button></h2>
+        <div ref="questionScroller" class="question-scroller" @scroll.passive="syncQuestionPage">
+          <div v-for="(page,pageIndex) in questionPages" :key="pageIndex" class="question-page">
+            <button
+              v-for="question in page"
+              :key="question"
+              class="question-row"
+              type="button"
+              @click="submit(question)"
+            >
+              <span class="question-icon"><Sparkles :size="14" /></span>
+              <span>{{ question }}</span>
+              <ChevronRight :size="17" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+        <div v-if="questionPages.length>1" class="question-dots" aria-hidden="true"><i v-for="(_,index) in questionPages" :key="index" :class="{active:index===questionPage}"></i></div>
+      </div>
+      <section v-if="guideSectionEnabled&&guideTags.length" class="guide-section">
+        <h2>{{ guideSectionTitle }}</h2>
+        <div class="guide-tags">
+          <button v-for="tag in guideTags" :key="tag" type="button" :class="{ active: selectedGuideTags.includes(tag) }" @click="toggleGuideTag(tag)">
+            <Check v-if="selectedGuideTags.includes(tag)" :size="13" />{{ tag }}
+          </button>
+        </div>
+      </section>
+      </div>
+      <div v-if="bannersEnabled&&banners.length" class="banner-carousel"><button v-for="(banner,index) in banners" v-show="index===bannerIndex" :key="banner.image_url" type="button" @click="openBanner(banner)"><img :src="banner.image_url" :alt="banner.title||'活动海报'"><span v-if="banner.title">{{banner.title}}</span></button><div v-if="banners.length>1" class="banner-dots"><i v-for="(_,index) in banners" :key="index" :class="{active:index===bannerIndex}" @click="bannerIndex=index"></i></div></div>
+    </section>
+
+    <section v-else ref="messageList" class="message-list" aria-live="polite">
+      <template v-for="message in messages" :key="message.id">
+      <article
+        class="message"
+        :class="[
+          message.role,
+          {
+            'has-product-list': message.role === 'user' && Boolean(message.products?.length),
+            'single-product': message.role === 'user' && message.products?.length === 1,
+          },
+        ]"
+      >
+        <div v-if="message.role === 'assistant'" class="assistant-label">
+          <span class="mini-mark"><Sparkles :size="14" /></span>
+          机汤 AI
+        </div>
+        <div v-if="message.streamStage" class="stream-progress" :class="{ collapsed: message.progressCollapsed }">
+          <button
+            class="progress-heading progress-toggle"
+            type="button"
+            :aria-expanded="!message.progressCollapsed"
+            :aria-label="message.progressCollapsed ? '展开回答过程' : '收起回答过程'"
+            @click="toggleProgress(message)"
+          >
+            <span>{{ message.streamStage === 'completed'
+              ? '已完成回答'
+              : message.usedProductSearch
+                ? '正在为你查找'
+                : '正在理解你的问题' }}</span>
+            <ChevronDown :size="18" :class="{ collapsed: message.progressCollapsed }" />
+          </button>
+          <div v-show="!message.progressCollapsed" class="progress-details">
+            <div class="progress-track"><span :style="{ width: message.streamStage === 'analyzing' ? '25%' : message.streamStage === 'searching' ? '55%' : message.streamStage === 'composing' ? '82%' : '100%' }"></span></div>
+            <div class="progress-line" :class="{ active: message.streamStage === 'analyzing' }">
+              <RefreshCw v-if="message.streamStage === 'analyzing'" :size="16" />
+              <Check v-else :size="16" />
+              分析你的需求
+            </div>
+            <div class="progress-line" :class="{ active: message.streamStage === 'searching' }">
+              <RefreshCw v-if="message.streamStage === 'searching'" :size="16" />
+              <Check v-else-if="message.streamStage === 'composing' || message.streamStage === 'completed'" :size="16" />
+              <span v-else class="progress-dot"></span>
+              {{ message.usedProductSearch ? '搜索匹配商品' : '理解你的意图' }}
+            </div>
+            <div class="progress-line" :class="{ active: message.streamStage === 'composing' }">
+              <RefreshCw v-if="message.streamStage === 'composing'" :size="16" />
+              <Check v-else-if="message.streamStage === 'completed'" :size="16" />
+              <span v-else class="progress-dot"></span>
+              整理内容开始回答
+            </div>
+          </div>
+        </div>
+        <div
+          v-if="message.role === 'assistant' && message.contentFormat === 'markdown'"
+          class="message-content content-flow"
+        >
+          <template v-for="segment in buildMessageSegments(message)" :key="segment.key">
+            <div
+              v-if="segment.type === 'markdown'"
+              class="markdown-body"
+              v-html="renderMarkdown(segment.content)"
+            ></div>
+            <ProductCard v-else-if="segment.type === 'product'" :product="segment.product" @open="openProduct" />
+            <ComparisonView
+              v-else-if="message.compare"
+              :a="message.compare.a"
+              :b="message.compare.b"
+              :analysis="message.compareAnalysis"
+              :loading="Boolean(message.streamStage && message.streamStage !== 'completed')"
+            />
+          </template>
+        </div>
+        <div v-else class="message-content">{{ message.content }}</div>
+
+        <RecommendationGuide
+          v-if="message.role === 'assistant' && message.recommendationGuide && (!message.streamStage || message.streamStage === 'completed')"
+          @submit="submitRecommendation"
+          @describe="focusRecommendationInput"
+        />
+        <CouponCards v-if="message.role==='assistant'&&message.coupons?.length" :coupons="message.coupons" />
+
+        <div
+          v-if="message.role === 'user' && message.products?.length"
+          class="consult-cards"
+          :class="{ 'is-single': message.products.length === 1 }"
+          @touchstart="startMessageProductScroll"
+          @touchmove.prevent="moveMessageProductScroll"
+        >
+          <button
+            v-for="product in message.products"
+            :key="product.item_id"
+            type="button"
+            class="consult-card"
+            :class="{ 'is-disabled': !product.detail_url }"
+            :aria-disabled="!product.detail_url"
+            @click="openProduct(product)"
+          >
+            <img v-if="product.image_url" :src="product.image_url" :alt="product.title" />
+            <span v-else class="consult-card-placeholder"><Search :size="16" /></span>
+            <span class="consult-card-main">
+              <strong>{{ product.title }}</strong>
+              <span v-if="product.daily_price && product.daily_price !== '0'" class="consult-card-price">¥{{ product.daily_price }}<small>/天</small></span>
+            </span>
+          </button>
+        </div>
+
+        <div v-if="message.role==='assistant'&&(!message.streamStage||message.streamStage==='completed')&&message.content" class="message-feedback"><span>这条回答有帮助吗？</span><button type="button" :class="{active:message.feedback==='like'}" aria-label="点赞" @click="rateMessage(message,'like')"><ThumbsUp :size="16"/></button><button type="button" :class="{active:message.feedback==='dislike'}" aria-label="点踩" @click="rateMessage(message,'dislike')"><ThumbsDown :size="16"/></button><Transition name="fb-toast"><span v-if="message.feedbackToast" class="fb-toast"><Check :size="13"/>{{message.feedbackToast}}</span></Transition></div>
+      </article>
+      <section v-if="message.role === 'assistant' && message.suggestions?.length" class="follow-ups" aria-label="你可以继续问">
+        <strong>你可以继续问</strong>
+        <div>
+          <button v-for="suggestion in message.suggestions" :key="suggestion" type="button" @click="submit(suggestion)">
+            <Sparkles :size="14" />{{ suggestion }}
+          </button>
+        </div>
+      </section>
+      </template>
+
+      <article v-if="errorMessage" class="error-panel" role="alert">
+        <strong>这次没有成功完成</strong>
+        <p>{{ errorMessage }}</p>
+        <button type="button" @click="submit(lastQuestion)"><RefreshCw :size="15" />重新尝试</button>
+      </article>
+    </section>
+
+    <footer class="composer-area">
+      <nav ref="shortcutBar" class="shortcut-bar" aria-label="快捷功能">
+        <button v-for="shortcut in shortcuts" :key="shortcut.id" type="button" @click="handleShortcut(shortcut)">
+          <component :is="shortcut.iconComponent" :size="18" />
+          <span>{{ shortcut.name }}</span>
+        </button>
+      </nav>
+      <div
+        v-if="attachedProducts.length"
+        ref="attachedScroller"
+        class="consult-cards consult-cards--composer"
+        @touchstart="startAttachedScroll"
+        @touchmove.prevent="moveAttachedScroll"
+      >
+        <div
+          v-for="product in attachedProducts"
+          :key="product.item_id"
+          class="consult-card consult-card--removable"
+        >
+          <img v-if="product.image_url" :src="product.image_url" :alt="product.title" />
+          <span v-else class="consult-card-placeholder"><Search :size="16" /></span>
+          <span class="consult-card-main">
+            <strong>{{ product.title }}</strong>
+            <span v-if="product.daily_price && product.daily_price !== '0'" class="consult-card-price">¥{{ product.daily_price }}<small>/天</small></span>
+          </span>
+          <button type="button" class="consult-card-remove" aria-label="移除咨询商品" title="移除" @click="removeAttachedProduct(product.item_id)">
+            <X :size="16" />
+          </button>
+        </div>
+      </div>
+      <form class="composer" @submit.prevent="submit()">
+        <button class="add-button" type="button" aria-label="更多功能" title="更多功能">
+          <Plus :size="21" />
+        </button>
+        <textarea
+          ref="composerInput"
+          v-model="input"
+          rows="1"
+          maxlength="500"
+          enterkeyhint="send"
+          placeholder="描述你想租的商品和使用场景"
+          aria-label="输入消息"
+          @keydown.enter.exact.prevent="submit()"
+        ></textarea>
+        <button
+          v-if="isSending"
+          class="send-button stop"
+          type="button"
+          aria-label="停止生成"
+          title="停止生成"
+          @click="stopGenerating"
+        >
+          <Square :size="14" fill="currentColor" />
+        </button>
+        <button v-else class="send-button" type="submit" :disabled="!canSend" aria-label="发送" title="发送">
+          <ArrowUp :size="20" />
+        </button>
+      </form>
+      <p class="ai-notice">内容由 AI 生成，商品信息以详情页为准</p>
+    </footer>
+
+    <div v-if="historyOpen" class="history-layer" @click.self="historyOpen = false">
+      <aside class="history-drawer" aria-label="历史会话">
+        <header class="history-header">
+          <div>
+            <span>最近 30 天</span>
+            <strong>历史会话</strong>
+          </div>
+          <button class="icon-button" type="button" aria-label="关闭历史会话" title="关闭" @click="historyOpen = false">
+            <X :size="21" />
+          </button>
+        </header>
+        <div class="history-list">
+          <p v-if="historyLoading" class="history-state">正在加载...</p>
+          <p v-else-if="historyError" class="history-state error">{{ historyError }}</p>
+          <p v-else-if="!historySessions.length" class="history-state">还没有历史会话</p>
+          <template v-else>
+            <div v-for="session in historySessions" :key="session.session_id" class="history-row" :class="{ active: session.session_id === sessionId }">
+              <button class="history-main" type="button" @click="restoreSession(session.session_id)">
+                <strong>{{ session.title }}</strong>
+                <span>{{ formatHistoryTime(session.updated_at) }}</span>
+              </button>
+              <button class="history-delete" type="button" aria-label="删除会话" title="删除会话" @click="removeSession(session.session_id)">
+                <Trash2 :size="17" />
+              </button>
+            </div>
+          </template>
+        </div>
+        <button class="history-new" type="button" @click="startNewChat">
+          <SquarePen :size="18" />创建新会话
+        </button>
+      </aside>
+    </div>
+    <div v-if="profileOpen" class="history-layer profile-layer" @click.self="profileOpen=false"><aside class="history-drawer profile-drawer"><header class="history-header"><div><span>匿名访客</span><strong>我的</strong></div><button class="icon-button" type="button" title="关闭" @click="profileOpen=false"><X :size="21"/></button></header><div class="profile-menu"><button type="button" @click="profileOpen=false;openEvaluation()"><Star :size="19"/><span><b>服务评价</b><small>告诉我们本次体验如何</small></span><ChevronRight :size="18"/></button><button type="button" @click="profileInfo=profileInfo==='help'?null:'help'"><CircleHelp :size="19"/><span><b>使用帮助</b><small>了解 AI 导购可以做什么</small></span><ChevronDown :size="18"/></button><div v-if="profileInfo==='help'" class="profile-info"><p>描述商品品类、用途、预算和租期，我会基于真实商品数据进行推荐。商品价格与库存请以详情页为准。</p></div><button type="button" @click="profileInfo=profileInfo==='privacy'?null:'privacy'"><ShieldCheck :size="19"/><span><b>隐私与数据</b><small>了解会话和评价数据用途</small></span><ChevronDown :size="18"/></button><div v-if="profileInfo==='privacy'" class="profile-info"><p>会话用于连续对话和服务质量分析；评价用于改进推荐效果。请勿在对话中发送身份证、银行卡等敏感信息。</p></div></div><div class="client-code">匿名访客标识 {{clientId.slice(0,8)}}</div></aside></div>
+    <Transition name="eval-fade">
+      <div v-if="evaluationOpen" class="modal-layer" @click.self="closeEvaluation()">
+        <section class="evaluation-modal">
+          <header>
+            <div><span>服务评价</span><h2>你对机汤 AI 的服务满意吗？</h2></div>
+            <button class="icon-button" type="button" title="关闭" @click="closeEvaluation()"><X :size="21"/></button>
+          </header>
+          <div class="rating-options">
+            <button type="button" :class="{active:evaluationRating==='satisfied'}" @click="evaluationRating='satisfied'"><ThumbsUp :size="25"/><span>满意</span></button>
+            <button type="button" :class="{active:evaluationRating==='unsatisfied'}" @click="evaluationRating='unsatisfied'"><ThumbsDown :size="25"/><span>不满意</span></button>
+          </div>
+          <div v-if="evaluationRating" class="evaluation-extra">
+            <p>哪些方面可以做得更好？</p>
+            <div class="tag-options">
+              <button v-for="tag in ['推荐不准确','回复太慢','商品信息不清楚','没有解决问题','交互体验不好']" :key="tag" type="button" :class="{active:evaluationTags.includes(tag)}" @click="toggleTag(tag)">{{tag}}</button>
+            </div>
+            <textarea v-model="evaluationComment" maxlength="1000" placeholder="欢迎补充更多意见（选填）"></textarea>
+          </div>
+          <button class="evaluation-submit" type="button" :disabled="!evaluationRating||feedbackSubmitting||evaluationDone" @click="submitServiceEvaluation">{{feedbackSubmitting?'正在提交...':'提交评价'}}</button>
+          <Transition name="eval-success">
+            <div v-if="evaluationDone" class="evaluation-success">
+              <span class="success-check"><Check :size="30"/></span>
+              <p>评价已提交</p>
+              <small>感谢你的反馈</small>
+            </div>
+          </Transition>
+        </section>
+      </div>
+    </Transition>
+    <BusinessPanel
+      v-if="businessPanel"
+      :mode="businessPanel"
+      @close="businessPanel = null"
+      @submit="submitFromBusinessPanel"
+      @consult="consultFromBusinessPanel"
+    />
+  </main>
+</template>
