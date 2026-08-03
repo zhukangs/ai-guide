@@ -91,6 +91,7 @@ const banners=ref<BannerView[]>([]),bannersEnabled=ref(false),bannerIndex=ref(0)
 let bannerTimer:number|undefined
 const guideSectionEnabled=ref(true)
 const guideSectionTitle=ref('AI 帮你选')
+const thinkingEnabled=ref(false)
 const guideTags=ref(['商务办公','旅行拍摄','日常通勤','游戏娱乐','学生学习','直播设备','短期出差','家庭娱乐'])
 
 type ShortcutView = PublicShortcut & { iconComponent: typeof Sparkles }
@@ -206,6 +207,7 @@ onMounted(async () => {
     if(config.quick_questions?.length)quickQuestions.value=config.quick_questions.slice(0,9)
     guideSectionEnabled.value=config.guide_section_enabled!==false
     guideSectionTitle.value=config.guide_section_title||'AI 帮你选'
+    thinkingEnabled.value=Boolean(config.thinking_enabled)
     if(config.guide_tags?.length)guideTags.value=config.guide_tags
     bannersEnabled.value=Boolean(config.banners_enabled)
     banners.value=(config.banners||[]).filter(item=>item.enabled!==false&&item.image_url)
@@ -330,6 +332,8 @@ async function submit(
     usedProductSearch: false,
     products: seedProducts,
     compare,
+    reasoning: '',
+    reasoningCollapsed: true,
     recommendationGuide: options?.recommendationGuide,
   })
   messages.value.push(assistantMessage)
@@ -337,6 +341,7 @@ async function submit(
   abortController.value = new AbortController()
   let lastStreamScrollAt = 0
   let rawAssistantContent = ''
+  let firstDeltaFired = false
   const streamRenderer = createStreamRenderer((chunk) => {
     rawAssistantContent += chunk
     assistantMessage.content = compare ? visibleCompareReply(rawAssistantContent) : rawAssistantContent
@@ -346,6 +351,16 @@ async function submit(
       void scrollToLatest()
     }
   })
+  // 思考过程是纯文本，模型按较大 chunk 下发，无需逐字符打字机节流，直接 append 更流畅
+  const appendReasoning = (chunk: string) => {
+    if (!chunk) return
+    assistantMessage.reasoning = (assistantMessage.reasoning ?? '') + chunk
+    const now = Date.now()
+    if (now - lastStreamScrollAt >= 120) {
+      lastStreamScrollAt = now
+      void scrollToLatest()
+    }
+  }
   const finalResponse = ref<ChatResponse | null>(null)
   let streamCompleted = false
   await scrollToLatest()
@@ -376,9 +391,25 @@ async function submit(
           if (stage === 'completed') streamCompleted = true
           else assistantMessage.streamStage = stage
           if (stage === 'searching') assistantMessage.usedProductSearch = true
+          // 兜底：离开分析阶段即标记思考过程结束（thinking_done 事件未到达时仍生效）
+          if (stage === 'searching' || stage === 'composing' || stage === 'completed') {
+            assistantMessage.reasoningDone = true
+          }
           void scrollToLatest()
         },
+        onThinking: (chunk) => {
+          appendReasoning(chunk)
+        },
+        onThinkingDone: () => {
+          // 后端精确信号：模型从 thinking 切到正文/工具调用，思考过程结束
+          assistantMessage.reasoningDone = true
+        },
         onDelta: (chunk) => {
+          // 兜底：首个正文 chunk 到达即标记思考结束
+          if (!firstDeltaFired) {
+            firstDeltaFired = true
+            assistantMessage.reasoningDone = true
+          }
           streamRenderer.enqueue(chunk)
         },
         onProducts: (products) => {
@@ -394,6 +425,8 @@ async function submit(
       abortController.value.signal,
     )
     await streamRenderer.finish()
+    // 兜底：流正常结束后确保思考过程标记完成（thinking_done/delta/stage 任意信号未到达时）
+    assistantMessage.reasoningDone = true
     if (compare) {
       assistantMessage.compareAnalysis = parseCompareAnalysis(rawAssistantContent)
       assistantMessage.content = visibleCompareReply(rawAssistantContent)
@@ -416,6 +449,8 @@ async function submit(
     if (!assistantMessage.content) assistantMessage.content = '暂时没有生成有效回答。'
   } catch (error) {
     streamRenderer.cancel()
+    // 出错/中断时停止思考 spinner，避免一直转
+    assistantMessage.reasoningDone = true
     if (error instanceof DOMException && error.name === 'AbortError') {
       assistantMessage.streamStage = undefined
       if (!assistantMessage.content) {
@@ -429,6 +464,8 @@ async function submit(
     errorMessage.value = error instanceof Error ? error.message : '网络开小差了，请稍后重试。'
   } finally {
     streamRenderer.cancel()
+    // 终极兜底：无论如何离开 submit，思考 spinner 都应停止
+    assistantMessage.reasoningDone = true
     isSending.value = false
     abortController.value = null
     await scrollToLatest()
@@ -663,6 +700,10 @@ function openBanner(banner:BannerView){if(banner.link_url)window.location.href=b
 function toggleProgress(message: ChatMessage) {
   message.progressCollapsed = !message.progressCollapsed
 }
+
+function toggleReasoning(message: ChatMessage) {
+  message.reasoningCollapsed = !message.reasoningCollapsed
+}
 </script>
 
 <template>
@@ -763,12 +804,34 @@ function toggleProgress(message: ChatMessage) {
               <RefreshCw v-if="message.streamStage === 'analyzing'" :size="16" />
               <Check v-else :size="16" />
               分析你的需求
+              <button
+                v-if="thinkingEnabled"
+                class="reasoning-inline-toggle"
+                type="button"
+                :aria-expanded="!message.reasoningCollapsed"
+                @click="toggleReasoning(message)"
+              >
+                <RefreshCw v-if="!message.reasoningDone" :size="13" class="spin" />
+                <Check v-else :size="13" />
+                {{ message.reasoningDone ? '思考过程' : '正在思考' }}
+                <ChevronDown :size="14" :class="{ collapsed: message.reasoningCollapsed }" />
+              </button>
             </div>
-            <div class="progress-line" :class="{ active: message.streamStage === 'searching' }">
+            <div
+              v-if="message.reasoning || !message.reasoningDone"
+              class="reasoning-inline"
+              :class="{ collapsed: message.reasoningCollapsed }"
+            >
+              <div v-show="!message.reasoningCollapsed" class="reasoning-inline-content">
+                <template v-if="message.reasoning">{{ message.reasoning }}</template>
+                <span v-else class="reasoning-placeholder">正在思考...</span>
+              </div>
+            </div>
+            <div v-if="message.usedProductSearch" class="progress-line" :class="{ active: message.streamStage === 'searching' }">
               <RefreshCw v-if="message.streamStage === 'searching'" :size="16" />
               <Check v-else-if="message.streamStage === 'composing' || message.streamStage === 'completed'" :size="16" />
               <span v-else class="progress-dot"></span>
-              {{ message.usedProductSearch ? '搜索匹配商品' : '理解你的意图' }}
+              搜索匹配商品
             </div>
             <div class="progress-line" :class="{ active: message.streamStage === 'composing' }">
               <RefreshCw v-if="message.streamStage === 'composing'" :size="16" />
@@ -790,9 +853,9 @@ function toggleProgress(message: ChatMessage) {
             ></div>
             <ProductCard v-else-if="segment.type === 'product'" :product="segment.product" @open="openProduct" />
             <ComparisonView
-              v-else-if="message.compare"
-              :a="message.compare.a"
-              :b="message.compare.b"
+              v-else-if="segment.type === 'compare'"
+              :a="message.compare!.a"
+              :b="message.compare!.b"
               :analysis="message.compareAnalysis"
               :loading="Boolean(message.streamStage && message.streamStage !== 'completed')"
             />

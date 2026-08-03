@@ -130,6 +130,12 @@ class ChatController extends Controller
                     $interactionType,
                     function (array $products) use ($send): void {
                         $send('products', ['products' => array_values($products)]);
+                    },
+                    function (string $chunk) use ($send): void {
+                        $send('thinking', ['content' => $chunk]);
+                    },
+                    function () use ($send): void {
+                        $send('thinking_done', []);
                     }
                 );
 

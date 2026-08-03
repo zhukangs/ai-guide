@@ -78,6 +78,7 @@ class RuntimeConfigService
                 'title' => (string) $this->value('h5', 'welcome_title', '你好，我是机汤 AI'),
                 'copy' => (string) $this->value('h5', 'welcome_copy', '说说用途、预算和租期，我会从真实商品中帮你挑选。'),
             ],
+            'thinking_enabled' => (bool) $this->value('model', 'thinking_enabled', false),
             'quick_questions' => array_slice(array_column($questions,'text'), 0, 9),
             'quick_questions_display_count' => 3,
             'guide_section_enabled' => (bool) $this->value('h5', 'guide_section_enabled', true),

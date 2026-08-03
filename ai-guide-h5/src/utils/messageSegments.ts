@@ -66,35 +66,84 @@ export function buildMessageSegments(message: ChatMessage): MessageSegment[] {
   // so users never see fragments such as "[[PROD" while text is arriving.
   const sourceContent = message.content.endsWith('[') ? message.content.slice(0, -1) : message.content
   const openMarkerAt = sourceContent.lastIndexOf('[[')
-  const content = openMarkerAt >= 0 && sourceContent.indexOf(']]', openMarkerAt) < 0
+  let content = openMarkerAt >= 0 && sourceContent.indexOf(']]', openMarkerAt) < 0
     ? sourceContent.slice(0, openMarkerAt)
     : sourceContent
 
-  if (message.compare) {
-    const compareMarker = /`?\[\[COMPARE_CARD\]\]`?/
-    const cleanContent = content.replace(compareMarker, '').trim()
-    const paragraphBreaks = [...cleanContent.matchAll(/\n\s*\n/g)]
-    // 常见回复以 Markdown 标题开头，此时第二个段落分隔才是“概览正文”结束位置。
-    const breakMatch = /^\s*#{1,6}\s/.test(cleanContent) ? paragraphBreaks[1] : paragraphBreaks[0]
-    if (breakMatch?.index != null) {
-      const splitAt = breakMatch.index + breakMatch[0].length
-      const before = cleanContent.slice(0, splitAt).trim()
-      const after = cleanContent.slice(splitAt).trim()
-      return [
-        ...(before ? [{ key: 'markdown-before-compare', type: 'markdown' as const, content: before }] : []),
-        { key: 'compare-card', type: 'compare' as const },
-        ...(after ? [{ key: 'markdown-after-compare', type: 'markdown' as const, content: after }] : []),
-      ]
-    }
+  // 统一剔除结构化分析标记：任何场景都不向用户展示 [[COMPARE_ANALYSIS]]...[[/COMPARE_ANALYSIS]]
+  // （普通对话里模型可能模仿历史上下文输出这些私有标记）
+  // 流式阶段 [[/COMPARE_ANALYSIS]] 可能还没到达，直接截断 [[COMPARE_ANALYSIS]] 及之后所有内容
+  const analysisStart = content.indexOf('[[COMPARE_ANALYSIS]]')
+  if (analysisStart >= 0) {
+    content = content.slice(0, analysisStart).trim()
+  }
 
-    // 新回复在模型输出私有标记前只展示流式正文；历史消息及遗漏标记的回复仍保留卡片兜底。
+  // 非对比场景：剔除 [[COMPARE_CARD]]（对比场景在下方分支中用它定位对比卡位置）
+  if (!message.compare) {
+    content = content.replace(/`?\[\[COMPARE_CARD\]\]`?/g, '').trim()
+  }
+
+  // 对比场景：既要 ComparisonView 左右双栏对比卡（由 [[COMPARE_CARD]] 标记触发），
+  // 也要每款商品介绍后的独立 ProductCard（由 [[PRODUCT:id]] 标记触发）。
+  // 先按 [[COMPARE_CARD]] 拆分，每个 markdown 段内部再按 [[PRODUCT:id]] 拆出 ProductCard。
+  if (message.compare) {
+    const products = message.products ?? []
+    const productsById = new Map(products.map((product) => [String(product.item_id), product]))
+    const renderedIds = new Set<string>()
+    const segments: MessageSegment[] = []
+
+    // 把内容按 [[COMPARE_CARD]] 拆成块，标记位置插入 compare 类型 segment
+    const parts = content.split(/`?\[\[COMPARE_CARD\]\]`?/g)
+    parts.forEach((part, index) => {
+      const blockContent = part.trim()
+      if (blockContent) {
+        // 块内按 [[PRODUCT:id]] 拆出 ProductCard
+        let cursor = 0
+        let match: RegExpExecArray | null
+        const localMarker = /`?\[\[PRODUCT:([^\]\r\n]+)\]\]`?/g
+        while ((match = localMarker.exec(blockContent)) !== null) {
+          const markdown = blockContent.slice(cursor, match.index).trim()
+          if (markdown) {
+            segments.push({ key: `markdown-${segments.length}`, type: 'markdown', content: markdown })
+          }
+          const itemId = match[1].trim()
+          const product = productsById.get(itemId)
+          if (product && !renderedIds.has(itemId)) {
+            segments.push({ key: `product-${itemId}`, type: 'product', product })
+            renderedIds.add(itemId)
+          }
+          cursor = match.index + match[0].length
+        }
+        const remaining = blockContent.slice(cursor).trim()
+        if (remaining) {
+          segments.push({ key: `markdown-${segments.length}`, type: 'markdown', content: remaining })
+        }
+      }
+      // 在每个块之后插入对比卡（除了最后一个块之后），形成"正文 -> 对比卡 -> 正文"的结构
+      if (index < parts.length - 1) {
+        segments.push({ key: `compare-card-${index}`, type: 'compare' })
+      }
+    })
+
+    // 流式阶段：模型还在输出，只展示已有正文和标记产生的 segment，不兜底补卡片。
     if (message.streamStage && message.streamStage !== 'completed') {
-      return cleanContent ? [{ key: 'markdown-compare-stream', type: 'markdown', content: cleanContent }] : []
+      return segments
     }
-    return [
-      { key: 'compare-card', type: 'compare' },
-      ...(cleanContent ? [{ key: 'markdown-compare-fallback', type: 'markdown' as const, content: cleanContent }] : []),
-    ]
+    // 完成后兜底：若没有 ProductCard，先用选中的两款商品补（对比卡始终放最后）
+    if (!segments.some((s) => s.type === 'product')) {
+      for (const product of productsById.values()) {
+        const id = String(product.item_id)
+        if (!renderedIds.has(id)) {
+          segments.push({ key: `product-${id}`, type: 'product', product })
+          renderedIds.add(id)
+        }
+      }
+    }
+    // 完成后兜底：确保末尾有对比卡
+    if (!segments.some((s) => s.type === 'compare')) {
+      segments.push({ key: 'compare-card-fallback', type: 'compare' })
+    }
+    return segments
   }
 
   const products = message.products ?? []

@@ -46,6 +46,12 @@ export interface ChatMessage {
   streamStage?: ChatStage
   usedProductSearch?: boolean
   progressCollapsed?: boolean
+  /** AI 思考过程（深度思考开启时流式回填，仅当轮展示，不持久化）。 */
+  reasoning?: string
+  /** 思考过程卡片是否收起；回答开始时自动收起。 */
+  reasoningCollapsed?: boolean
+  /** 思考过程是否已结束（正文开始输出即标记为 true）。 */
+  reasoningDone?: boolean
   feedback?: 'like' | 'dislike'
   feedbackToast?: string
   /** 商品对比：存在时由 ComparisonView 渲染左右双卡，AI 仅输出叙述。 */
@@ -150,5 +156,8 @@ export interface ChatStreamHandlers {
   onStage?: (stage: ChatStage) => void
   onProducts?: (products: Product[]) => void
   onDelta?: (content: string) => void
+  onThinking?: (content: string) => void
+  /** 思考过程流式结束（模型从 thinking 切到正文/工具调用时触发）。 */
+  onThinkingDone?: () => void
   onResult?: (response: ChatResponse) => void
 }

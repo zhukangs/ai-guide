@@ -77,7 +77,7 @@ onMounted(load);
         ><a-form-item label="模型服务地址"><a-input v-model="form.base_url" placeholder="https://..." /><span class="field-help block">切换协议时请确认服务地址与协议匹配</span></a-form-item
         ><a-form-item label="模型 Key"><a-input-password v-model="form.api_key" :placeholder="form.api_key_masked || '留空保持现有 Key'" /><span class="field-help block">留空不会覆盖现有 Key；新 Key 将加密保存</span></a-form-item
         ><a-form-item label="深度思考"
-          ><a-switch v-model="form.thinking_enabled" /><span class="field-help">建议关闭，以降低首字延迟</span></a-form-item
+          ><a-switch v-model="form.thinking_enabled" /><span class="field-help">开启后，AI 思考过程将在 H5 对话中流式展示（可能增加首字延迟）</span></a-form-item
         ><a-form-item label="最大工具调用轮次"><a-input-number v-model="form.max_tool_turns" :min="1" :max="6" /></a-form-item
       ></a-form>
     </section>

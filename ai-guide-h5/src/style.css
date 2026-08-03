@@ -172,6 +172,14 @@ h1 { margin: 0; font-size: 26px; line-height: 1.25; letter-spacing: 0; }
 .follow-ups button:active{transform:scale(.98);background:rgba(255,255,255,.82);box-shadow:0 2px 8px rgba(47,67,104,.08)}
 
 .progress-line { display: flex; gap: 9px; align-items: center; margin-top: 12px; color: #607089; font-size: 13px; }
+.reasoning-inline { margin: 6px 0 0 25px; }
+.reasoning-inline-toggle { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding: 2px 8px; border: 0; border-radius: 5px; background: #eef2f8; cursor: pointer; color: #4a5a72; font-size: 12px; font-weight: 600; text-align: left; }
+.reasoning-inline-toggle svg { flex: 0 0 auto; transition: transform .2s ease; color: var(--primary); }
+.reasoning-inline-toggle .spin { animation: spin 1.3s linear infinite; }
+.reasoning-inline-toggle svg.collapsed { transform: rotate(-90deg); }
+.reasoning-inline-toggle:hover { background: #e4ebf5; }
+.reasoning-inline-content { margin-top: 8px; padding: 8px 10px; border-radius: 6px; background: #eef2f8; color: #5a6a82; font-size: 12.5px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
+.reasoning-placeholder { color: #94a2b8; font-style: italic; }
 .stream-progress { margin: 0 0 16px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
 .stream-progress .progress-heading { margin-bottom: 12px; }
 .stream-progress.collapsed { padding-bottom: 12px; }
@@ -183,7 +191,8 @@ h1 { margin: 0; font-size: 26px; line-height: 1.25; letter-spacing: 0; }
 .progress-track span { display: block; height: 100%; background: var(--primary); transition: width .28s ease; }
 .progress-line svg { flex: 0 0 auto; color: var(--primary); }
 .progress-line.active { color: #23324a; font-weight: 600; }
-.progress-line.active svg { animation: spin 1.3s linear infinite; }
+/* 只让每行首个状态图标旋转，避免影响嵌套的思考过程开关里的 svg */
+.progress-line.active > svg { animation: spin 1.3s linear infinite; }
 .progress-dot { width: 16px; height: 16px; flex: 0 0 auto; border: 1px solid #cbd5e5; border-radius: 50%; }
 .error-panel { border-color: #f2d7d2; background: #fffafa; }.error-panel strong { font-size: 14px; }.error-panel p { margin: 6px 0 12px; color: #875b55; font-size: 13px; line-height: 1.5; }
 .error-panel button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; color: #9a443b; border: 1px solid #edc9c2; border-radius: 6px; background: #fff; cursor: pointer; font-size: 12px; }

@@ -71,7 +71,9 @@ class ChatOrchestrator
         ?string $promptName = null,
         ?array $attachedProduct = null,
         string $interactionType = '',
-        callable $onProducts = null
+        callable $onProducts = null,
+        callable $onThinking = null,
+        callable $onThinkingDone = null
     ): array
     {
         $emitProgress = function (string $stage, array $data = []) use ($onProgress): void {
@@ -81,6 +83,52 @@ class ChatOrchestrator
         };
 
         $emitProgress('analyzing');
+
+        // 读取「深度思考」开关：关闭时不向模型请求 thinking，也不向前端下发思考过程。
+        // 注意 glm-5.2 等模型即便请求未带 thinking 参数也会默认返回 thinking 内容，
+        // 因此开关关闭时 $streamThinking 必须为 null，从源头阻断下发。
+        $thinkingEnabled = $this->runtimeConfig
+            ? (bool) $this->runtimeConfig->value('model', 'thinking_enabled', false)
+            : false;
+        if ($this->runtimeConfig) {
+            $connection = $this->runtimeConfig->modelConnection();
+            $this->qwen->configure($connection['model'], $connection['protocol'], $connection['api_key'], $connection['base_url']);
+            $this->qwen->setThinkingEnabled($thinkingEnabled);
+        }
+
+        // 思考过程过滤：模型 reasoning 偶尔会逐字复述系统提示词，直接透传会泄露运营资产。
+        // 但 goods_search、[[PRODUCT]]、机汤AI、item_id 等是模型正常推理也会提到的词
+        // （它在规划要不要调工具、要不要写商品占位符、自己的身份），用它们做关键词会
+        // 误伤正常思考、导致输出不完整。真正只在「逐字复述提示词」时才出现的是提示词的
+        // 结构化小节标题（带【】的骨架），正常推理不会写出这种带方括号的标题。因此只匹配
+        // 这些标题：命中说明模型在背提示词，停止下发；其余内容实时全量透传，不缓冲不丢弃。
+        $streamThinking = null;
+        if ($thinkingEnabled && $onThinking !== null) {
+            $thinkingBuffer = '';   // 累积全文，仅用于跨 chunk 关键词检测，不用于截断下发
+            $thinkingEmitted = false; // 命中提示词复述，已停止下发
+            // 仅提示词结构化小节标题：正常推理不会原样写出，逐字复述提示词才会出现
+            $thinkingKeywords = ['【能力边界】', '【行为准则】', '【输出格式】', '【思考语言】'];
+            $streamThinking = function (string $chunk) use (
+                $onThinking,
+                &$thinkingBuffer,
+                &$thinkingEmitted,
+                $thinkingKeywords
+            ): void {
+                if ($thinkingEmitted) {
+                    return; // 已确认在复述提示词，停止下发
+                }
+                $thinkingBuffer .= $chunk;
+                // 跨 chunk 检测：在累积内容里查小节标题，命中即停
+                foreach ($thinkingKeywords as $keyword) {
+                    if (mb_stripos($thinkingBuffer, $keyword) !== false) {
+                        $thinkingEmitted = true;
+                        return;
+                    }
+                }
+                // 未命中：实时透传当前 chunk，不缓冲不丢弃
+                $onThinking($chunk);
+            };
+        }
         $systemPrompt = $this->runtimeConfig ? $this->runtimeConfig->systemPrompt($this->systemPrompt) : $this->systemPrompt;
         // 快捷入口（如商品咨询）按名取专用提示词覆盖本轮系统提示词；取不到回退默认线上提示词
         if ($promptName !== null && $promptName !== '') {
@@ -122,13 +170,12 @@ class ChatOrchestrator
         if ($interactionType === 'compare') {
             $userMessage .= "\n\n" . $this->compareAnalysisInstruction();
         }
+        // 思考开启时引导模型用中文思考，避免思考过程输出英文
+        if ($thinkingEnabled) {
+            $systemPrompt .= "\n\n【思考语言】\n请始终使用简体中文进行思考过程。";
+        }
         $maxToolTurns = $this->runtimeConfig ? (int) $this->runtimeConfig->value('model', 'max_tool_turns', $this->maxToolTurns) : $this->maxToolTurns;
         $maxToolTurns = max(1, min(6, $maxToolTurns));
-        if ($this->runtimeConfig) {
-            $connection=$this->runtimeConfig->modelConnection();
-            $this->qwen->configure($connection['model'],$connection['protocol'],$connection['api_key'],$connection['base_url']);
-            $this->qwen->setThinkingEnabled((bool) $this->runtimeConfig->value('model', 'thinking_enabled', false));
-        }
         $history = $this->loadHistory($sessionId);
 
         // 始终使用当前配置，避免历史会话长期沿用已经下线的输出协议。
@@ -180,11 +227,15 @@ class ChatOrchestrator
             }
             $modelStartedAt = microtime(true);
             $availableTools = $turn < $maxToolTurns ? $tools : [];
+            // 思考过程仅在 turn 0（分析阶段）下发；后续工具轮的内部思考不向用户展示
+            $turnOnThinkingDone = ($turn === 0 && $onThinkingDone !== null) ? $onThinkingDone : null;
             $response = $this->qwen->chatWithTools(
                 $this->modelHistory($history),
                 $availableTools,
                 $onDelta !== null,
-                $streamDelta
+                $streamDelta,
+                $streamThinking,
+                $turnOnThinkingDone
             );
             $metadata = $this->qwen->metadata();
             $usage = $response['usage'] ?? [];
@@ -330,9 +381,13 @@ class ChatOrchestrator
 
     private function compareAnalysisInstruction(): string
     {
-        return '请结合以上真实字段完成对比。正文先用一至两句话概括本次对比，再单独输出 [[COMPARE_CARD]]，然后继续给出选择建议。'
-            . ' [[COMPARE_CARD]] 是前端渲染对比卡片的私有标记，不要解释、不要加粗、不要放进代码块。'
-            . ' 正文末尾必须追加以下结构化标记，标记不要放进代码块，内容使用简短中文；未知信息写“信息不足”，不要编造参数：'
+        return '请结合以上真实字段完成对比，按以下顺序输出，不要调换：'
+            . "\n" . '1. 先用一至两句话概括本次对比。'
+            . "\n" . '2. 分别介绍每款商品。每款商品介绍结束后，另起一行原样输出 [[PRODUCT:{商品ID}]]（商品ID 见上方【对比商品】中给出的“商品ID：xxx”），前端据此渲染该商品卡片。'
+            . "\n" . '3. 两款商品都介绍完后，给出选择建议。'
+            . "\n" . '4. 选择建议之后，另起一行单独输出 [[COMPARE_CARD]]，前端据此在末尾渲染左右对比卡片。'
+            . "\n" . '占位符 [[PRODUCT:...]] 和 [[COMPARE_CARD]] 都不要加 Markdown 格式、不要放进代码块、不要解释。'
+            . "\n" . '正文末尾必须追加以下结构化标记，标记不要放进代码块，内容使用简短中文；未知信息写“信息不足”，不要编造参数：'
             . "\n" . '[[COMPARE_ANALYSIS]]{"winner":"a或b或tie","verdict":"一句话结论","a_best_for":"更适合的人群或场景","b_best_for":"更适合的人群或场景","a_highlights":["亮点1","亮点2"],"b_highlights":["亮点1","亮点2"],"dimensions":[{"label":"对比维度","a":"A侧结论","b":"B侧结论","winner":"a或b或tie"}]}[[/COMPARE_ANALYSIS]]';
     }
 
@@ -654,8 +709,14 @@ class ChatOrchestrator
 
     private function visibleCompareReply(string $content): string
     {
+        // 截断 [[COMPARE_ANALYSIS]] 及之后的结构化分析标记
         $position = strpos($content, '[[COMPARE_ANALYSIS]]');
-        return trim($position === false ? $content : substr($content, 0, $position));
+        $visible = $position === false ? $content : substr($content, 0, $position);
+        // 统一剔除所有私有协议标记，防止任何场景下原文泄露给用户
+        // （普通对话里模型可能模仿历史上下文输出这些标记）
+        $visible = preg_replace('/`?\[\[COMPARE_CARD\]\]`?/', '', $visible);
+        $visible = preg_replace('/`?\[\[COMPARE_ANALYSIS\]\][\s\S]*?\[\[\/COMPARE_ANALYSIS\]\]`?/', '', $visible);
+        return trim($visible);
     }
 
     private function parseCompareAnalysis(string $content): ?array

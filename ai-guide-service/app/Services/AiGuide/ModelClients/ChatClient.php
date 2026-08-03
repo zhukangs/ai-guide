@@ -65,9 +65,10 @@ class ChatClient
      * @param array $tools      OpenAI 风格 tools schema（ToolRegistry::schemas() 输出）
      * @param bool  $stream     是否使用上游原生 SSE
      * @param callable|null $onDelta 收到模型文本增量时回调
+     * @param callable|null $onThinking 收到模型思考过程增量时回调
      * @return array{content: string, tool_calls: array<int, array{id: string, name: string, arguments: array}>, finish_reason: string, raw: array}
      */
-    public function chatWithTools(array $messages, array $tools = [], bool $stream = false, callable $onDelta = null): array
+    public function chatWithTools(array $messages, array $tools = [], bool $stream = false, callable $onDelta = null, callable $onThinking = null, callable $onThinkingDone = null): array
     {
         if ($this->apiKey === '') {
             throw new RuntimeException('QWEN_API_KEY 未配置，请检查 .env');
@@ -75,8 +76,8 @@ class ChatClient
 
         if ($stream) {
             return $this->protocol === 'anthropic'
-                ? $this->callAnthropicStream($messages, $tools, $onDelta)
-                : $this->callOpenAIStream($messages, $tools, $onDelta);
+                ? $this->callAnthropicStream($messages, $tools, $onDelta, $onThinking, $onThinkingDone)
+                : $this->callOpenAIStream($messages, $tools, $onDelta, $onThinking, $onThinkingDone);
         }
 
         return $this->protocol === 'anthropic'
@@ -153,6 +154,7 @@ class ChatClient
 
         return [
             'content'       => $message['content'] ?? '',
+            'reasoning'     => (string) ($message['reasoning_content'] ?? ''),
             'tool_calls'    => $toolCalls,
             'finish_reason' => $resp['choices'][0]['finish_reason'] ?? '',
             'raw'           => $resp,
@@ -213,10 +215,13 @@ class ChatClient
         }
 
         $text     = '';
+        $reasoning = '';
         $toolCalls = [];
         foreach ($contentBlocks as $block) {
             if (($block['type'] ?? '') === 'text') {
                 $text .= $block['text'] ?? '';
+            } elseif (($block['type'] ?? '') === 'thinking') {
+                $reasoning .= (string) ($block['thinking'] ?? '');
             } elseif (($block['type'] ?? '') === 'tool_use') {
                 $input = $block['input'] ?? [];
                 $toolCalls[] = [
@@ -229,6 +234,7 @@ class ChatClient
 
         return [
             'content'       => $text,
+            'reasoning'     => $reasoning,
             'tool_calls'    => $toolCalls,
             'finish_reason' => $resp['stop_reason'] ?? '',
             'raw'           => $resp,
@@ -240,7 +246,7 @@ class ChatClient
      * OpenAI compatible SSE. Text is forwarded immediately; function arguments
      * are accumulated until the stream completes so Tool calls stay valid JSON.
      */
-    private function callOpenAIStream(array $messages, array $tools, callable $onDelta = null): array
+    private function callOpenAIStream(array $messages, array $tools, callable $onDelta = null, callable $onThinking = null, callable $onThinkingDone = null): array
     {
         $payload = [
             'model'       => $this->model,
@@ -256,15 +262,17 @@ class ChatClient
         }
 
         $text = '';
+        $reasoning = '';
         $finishReason = '';
         $toolCalls = [];
         $usage = [];
+        $reasoningActive = false; // 是否正处于 reasoning 阶段（已收到过 reasoning_content）
 
         $this->postSse($this->baseUrl . '/chat/completions', [
             'Authorization' => 'Bearer ' . $this->apiKey,
             'Content-Type'  => 'application/json',
             'Accept'        => 'text/event-stream',
-        ], $payload, function (string $event, string $data) use (&$text, &$finishReason, &$toolCalls, &$usage, $onDelta): void {
+        ], $payload, function (string $event, string $data) use (&$text, &$reasoning, &$finishReason, &$toolCalls, &$usage, &$reasoningActive, $onDelta, $onThinking, $onThinkingDone): void {
             if ($data === '[DONE]') {
                 return;
             }
@@ -281,13 +289,32 @@ class ChatClient
             $delta = $choice['delta'] ?? [];
             $content = $delta['content'] ?? '';
             if (is_string($content) && $content !== '') {
+                // 正文 delta 到达：若此前在 reasoning，标记思考结束（仅触发一次）
+                if ($reasoningActive && $onThinkingDone !== null) {
+                    $reasoningActive = false;
+                    $onThinkingDone();
+                }
                 $text .= $content;
                 if ($onDelta !== null) {
                     $onDelta($content);
                 }
             }
+            // 思考过程增量（enable_thinking 开启时 DashScope 返回 reasoning_content）
+            $reasoningContent = $delta['reasoning_content'] ?? '';
+            if (is_string($reasoningContent) && $reasoningContent !== '') {
+                $reasoningActive = true;
+                $reasoning .= $reasoningContent;
+                if ($onThinking !== null) {
+                    $onThinking($reasoningContent);
+                }
+            }
 
             foreach ($delta['tool_calls'] ?? [] as $toolDelta) {
+                // 工具调用 delta 到达：若此前在 reasoning（模型思考完直接调工具，无正文），标记思考结束
+                if ($reasoningActive && $onThinkingDone !== null) {
+                    $reasoningActive = false;
+                    $onThinkingDone();
+                }
                 $index = (int) ($toolDelta['index'] ?? 0);
                 if (!isset($toolCalls[$index])) {
                     $toolCalls[$index] = ['id' => '', 'name' => '', 'arguments_json' => ''];
@@ -301,6 +328,11 @@ class ChatClient
             }
 
             if (isset($choice['finish_reason']) && $choice['finish_reason'] !== null) {
+                // 流结束：若仍在 reasoning（模型只思考无输出），兜底标记结束
+                if ($reasoningActive && $onThinkingDone !== null) {
+                    $reasoningActive = false;
+                    $onThinkingDone();
+                }
                 $finishReason = (string) $choice['finish_reason'];
             }
         });
@@ -308,6 +340,7 @@ class ChatClient
         ksort($toolCalls);
         return [
             'content'       => $text,
+            'reasoning'     => $reasoning,
             'tool_calls'    => array_values(array_map([$this, 'normalizeStreamToolCall'], $toolCalls)),
             'finish_reason' => $finishReason,
             'raw'           => [],
@@ -318,7 +351,7 @@ class ChatClient
     /**
      * Anthropic Messages SSE used by the configured DashScope coding endpoint.
      */
-    private function callAnthropicStream(array $messages, array $tools, callable $onDelta = null): array
+    private function callAnthropicStream(array $messages, array $tools, callable $onDelta = null, callable $onThinking = null, callable $onThinkingDone = null): array
     {
         [$system, $anthropicMessages] = $this->toAnthropicMessages($messages);
         $payload = [
@@ -349,16 +382,18 @@ class ChatClient
         }
 
         $text = '';
+        $reasoning = '';
         $finishReason = '';
         $toolCalls = [];
         $usage = [];
+        $reasoningActive = false; // 当前 content_block 是否为 thinking
 
         $this->postSse($this->baseUrl . '/v1/messages', [
             'x-api-key'         => $this->apiKey,
             'anthropic-version' => '2023-06-01',
             'Content-Type'      => 'application/json',
             'Accept'            => 'text/event-stream',
-        ], $payload, function (string $event, string $data) use (&$text, &$finishReason, &$toolCalls, &$usage, $onDelta): void {
+        ], $payload, function (string $event, string $data) use (&$text, &$reasoning, &$finishReason, &$toolCalls, &$usage, &$reasoningActive, $onDelta, $onThinking, $onThinkingDone): void {
             $json = json_decode($data, true);
             if (!is_array($json)) {
                 return;
@@ -372,7 +407,14 @@ class ChatClient
             if ($type === 'message_start' && is_array($json['message']['usage'] ?? null)) $usage = array_merge($usage, $json['message']['usage']);
             if ($type === 'content_block_start') {
                 $block = $json['content_block'] ?? [];
-                if (($block['type'] ?? '') === 'tool_use') {
+                $blockType = $block['type'] ?? '';
+                // 进入新的 content_block：若此前在 thinking，新块非 thinking 即标记思考结束
+                if ($reasoningActive && $blockType !== 'thinking' && $onThinkingDone !== null) {
+                    $reasoningActive = false;
+                    $onThinkingDone();
+                }
+                $reasoningActive = $blockType === 'thinking';
+                if ($blockType === 'tool_use') {
                     $input = $block['input'] ?? [];
                     $toolCalls[$index] = [
                         'id'             => (string) ($block['id'] ?? ''),
@@ -393,6 +435,15 @@ class ChatClient
                             $onDelta($chunk);
                         }
                     }
+                } elseif (($delta['type'] ?? '') === 'thinking_delta') {
+                    // 思考过程增量（thinking 开启时 Anthropic 协议返回）
+                    $chunk = (string) ($delta['thinking'] ?? '');
+                    if ($chunk !== '') {
+                        $reasoning .= $chunk;
+                        if ($onThinking !== null) {
+                            $onThinking($chunk);
+                        }
+                    }
                 } elseif (($delta['type'] ?? '') === 'input_json_delta') {
                     if (!isset($toolCalls[$index])) {
                         $toolCalls[$index] = ['id' => '', 'name' => '', 'arguments_json' => ''];
@@ -403,6 +454,11 @@ class ChatClient
             }
 
             if ($type === 'message_delta') {
+                // 流结束：若仍在 thinking（模型只思考无后续块），兜底标记结束
+                if ($reasoningActive && $onThinkingDone !== null) {
+                    $reasoningActive = false;
+                    $onThinkingDone();
+                }
                 $finishReason = (string) ($json['delta']['stop_reason'] ?? $finishReason);
                 if (is_array($json['usage'] ?? null)) $usage = array_merge($usage, $json['usage']);
             }
@@ -411,6 +467,7 @@ class ChatClient
         ksort($toolCalls);
         return [
             'content'       => $text,
+            'reasoning'     => $reasoning,
             'tool_calls'    => array_values(array_map([$this, 'normalizeStreamToolCall'], $toolCalls)),
             'finish_reason' => $finishReason,
             'raw'           => [],

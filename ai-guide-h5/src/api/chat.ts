@@ -81,6 +81,10 @@ export async function streamChatMessage(
       handlers.onStage?.(data.stage as Parameters<NonNullable<ChatStreamHandlers['onStage']>>[0])
     } else if (event === 'delta' && typeof data.content === 'string') {
       handlers.onDelta?.(data.content)
+    } else if (event === 'thinking' && typeof data.content === 'string') {
+      handlers.onThinking?.(data.content)
+    } else if (event === 'thinking_done') {
+      handlers.onThinkingDone?.()
     } else if (event === 'products' && Array.isArray(data.products)) {
       handlers.onProducts?.(normalizeProducts({
         session_id: finalResponse.session_id,
