@@ -155,6 +155,20 @@ export async function fetchCouponProducts(
   return listOf(data).map(productOf).filter((item) => item.id && item.title)
 }
 
+export async function fetchRecommendProducts(
+  categoryId: string | number,
+  page = 1,
+  limit = 12,
+): Promise<BusinessProduct[]> {
+  const query = new URLSearchParams({
+    category_id: String(categoryId),
+    page: String(page),
+    limit: String(limit),
+  })
+  const data = await getJson(`/ai/v1/business/recommend-products?${query.toString()}`)
+  return listOf(data).map(productOf).filter((item) => item.id && item.title)
+}
+
 function categoryListOf(value: unknown): Record<string, unknown>[] {
   const payload = payloadOf(value)
   if (Array.isArray(payload)) return payload as Record<string, unknown>[]

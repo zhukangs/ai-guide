@@ -85,6 +85,22 @@ class BusinessController extends Controller
         });
     }
 
+    public function recommendProducts(Request $request)
+    {
+        return $this->proxy(function () use ($request) {
+            $categoryId = max(0, (int) $request->query('category_id', 0));
+            if ($categoryId === 0) {
+                return ['status' => 422, 'body' => ['message' => '缺少分类编号']];
+            }
+            return $this->client->recommendProducts(
+                $categoryId,
+                max(1, (int) $request->query('page', 1)),
+                max(1, min(20, (int) $request->query('limit', 12))),
+                (string) $request->header('Authorization', '')
+            );
+        });
+    }
+
     private function proxy(callable $callback)
     {
         try {

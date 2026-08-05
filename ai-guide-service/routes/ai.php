@@ -26,6 +26,7 @@ Route::prefix('ai/v1')->group(function () {
     Route::get('/business/orders', [BusinessController::class, 'orders']);
     Route::post('/business/coupons/receive', [BusinessController::class, 'receiveCoupon']);
     Route::get('/business/coupons/products', [BusinessController::class, 'couponProducts']);
+    Route::get('/business/recommend-products', [BusinessController::class, 'recommendProducts']);
     Route::delete('/session/{session_id}', [ChatController::class, 'resetSession'])
          ->where('session_id', '[A-Za-z0-9\-]+');
 });

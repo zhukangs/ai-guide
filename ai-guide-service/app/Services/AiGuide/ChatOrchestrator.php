@@ -167,9 +167,6 @@ class ChatOrchestrator
         if ($interactionType === 'recommendation') {
             $messageMetadata = ['interaction_type' => 'recommendation'];
         }
-        if ($interactionType === 'compare') {
-            $userMessage .= "\n\n" . $this->compareAnalysisInstruction();
-        }
         // 思考开启时引导模型用中文思考，避免思考过程输出英文
         if ($thinkingEnabled) {
             $systemPrompt .= "\n\n【思考语言】\n请始终使用简体中文进行思考过程。";
@@ -379,18 +376,6 @@ class ChatOrchestrator
         }, $history);
     }
 
-    private function compareAnalysisInstruction(): string
-    {
-        return '请结合以上真实字段完成对比，按以下顺序输出，不要调换：'
-            . "\n" . '1. 先用一至两句话概括本次对比。'
-            . "\n" . '2. 分别介绍每款商品。每款商品介绍结束后，另起一行原样输出 [[PRODUCT:{商品ID}]]（商品ID 见上方【对比商品】中给出的“商品ID：xxx”），前端据此渲染该商品卡片。'
-            . "\n" . '3. 两款商品都介绍完后，给出选择建议。'
-            . "\n" . '4. 选择建议之后，另起一行单独输出 [[COMPARE_CARD]]，前端据此在末尾渲染左右对比卡片。'
-            . "\n" . '占位符 [[PRODUCT:...]] 和 [[COMPARE_CARD]] 都不要加 Markdown 格式、不要放进代码块、不要解释。'
-            . "\n" . '正文末尾必须追加以下结构化标记，标记不要放进代码块，内容使用简短中文；未知信息写“信息不足”，不要编造参数：'
-            . "\n" . '[[COMPARE_ANALYSIS]]{"winner":"a或b或tie","verdict":"一句话结论","a_best_for":"更适合的人群或场景","b_best_for":"更适合的人群或场景","a_highlights":["亮点1","亮点2"],"b_highlights":["亮点1","亮点2"],"dimensions":[{"label":"对比维度","a":"A侧结论","b":"B侧结论","winner":"a或b或tie"}]}[[/COMPARE_ANALYSIS]]';
-    }
-
     private function estimateTokens(string $content): int
     {
         if ($content === '') return 0;
@@ -598,6 +583,9 @@ class ChatOrchestrator
         if ($interactionType === 'recommendation') return [];
         if ($promptName === '优惠活动') {
             return ['哪些优惠更适合短期租用？', '我已经领取了哪些优惠券？', '使用优惠券要注意什么？'];
+        }
+        if ($promptName === '租金试算') {
+            return ['换一款商品试算', '对比不同租期的总租金', '帮我看看有没有更便宜的同类型商品'];
         }
         if ($promptName === '商品对比' || $interactionType === 'compare') {
             return ['哪款更适合长期租用？', '如果优先考虑租金怎么选？', '总结一下两款的适用人群'];

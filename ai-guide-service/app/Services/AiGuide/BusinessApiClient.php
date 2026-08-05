@@ -133,6 +133,25 @@ class BusinessApiClient
         ], $authorization);
     }
 
+    /**
+     * 按分类拉取推荐商品（租金试算等场景的固定推荐位）。
+     * 对接 /goods/api/v3/cid?category_id=X&is_recommend=1。
+     */
+    public function recommendProducts(
+        int $categoryId,
+        int $page = 1,
+        int $limit = 12,
+        string $authorization = ''
+    ): array {
+        return $this->get('/goods/api/v3/cid', [
+            'category_id' => max(0, $categoryId),
+            'is_recommend' => 1,
+            'page' => max(1, $page),
+            'limit' => max(1, min(20, $limit)),
+            'version' => 1,
+        ], $authorization, [], false);
+    }
+
     private function get(
         string $path,
         array $query,

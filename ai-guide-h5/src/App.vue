@@ -2,6 +2,7 @@
 import {
   ArrowUp,
   BarChart3,
+  Calculator,
   Check,
   ChevronDown,
   ChevronRight,
@@ -95,7 +96,7 @@ const thinkingEnabled=ref(false)
 const guideTags=ref(['商务办公','旅行拍摄','日常通勤','游戏娱乐','学生学习','直播设备','短期出差','家庭娱乐'])
 
 type ShortcutView = PublicShortcut & { iconComponent: typeof Sparkles }
-const iconMap: Record<string, typeof Sparkles> = { BarChart3, PackageSearch, CircleHelp, Headphones, ShoppingBag, Heart, Sparkles, Star, Search, TicketPercent }
+const iconMap: Record<string, typeof Sparkles> = { BarChart3, PackageSearch, CircleHelp, Headphones, ShoppingBag, Heart, Sparkles, Star, Search, TicketPercent, Calculator }
 const defaultShortcuts: ShortcutView[] = [
   { id: 1, name: '商品榜单', icon: 'BarChart3', iconComponent: BarChart3, action_type: 'url', action_value: PRODUCT_RANKING_URL, sort: 1 },
   { id: 2, name: '商品推荐', icon: 'PackageSearch', iconComponent: PackageSearch, action_type: 'panel', action_value: 'select', sort: 2 },
@@ -106,6 +107,7 @@ const defaultShortcuts: ShortcutView[] = [
   { id: 7, name: '订单咨询', icon: 'ShoppingBag', iconComponent: ShoppingBag, action_type: 'panel', action_value: 'orders', sort: 7 },
   { id: 8, name: '猜你喜欢', icon: 'Heart', iconComponent: Heart, action_type: 'chat', action_value: '猜你喜欢', sort: 8 },
   { id: 9, name: '服务评价', icon: 'Star', iconComponent: Star, action_type: 'panel', action_value: 'feedback', sort: 9 },
+  { id: 10, name: '租金试算', icon: 'Calculator', iconComponent: Calculator, action_type: 'panel', action_value: 'rent-calculator', sort: 10 },
 ]
 const shortcuts = ref<ShortcutView[]>(defaultShortcuts)
 const welcomeTitle = ref('你好，我是机汤 AI')
@@ -141,7 +143,7 @@ const feedbackSubmitting = ref(false)
 const historyLoading = ref(false)
 const historyError = ref('')
 const historySessions = ref<HistorySession[]>([])
-const businessPanel = ref<'compare' | 'select' | 'orders' | 'consult' | null>(null)
+const businessPanel = ref<'compare' | 'select' | 'orders' | 'consult' | 'rent' | null>(null)
 const attachedProducts = ref<AttachedProduct[]>([])
 const recommendationActive = ref(false)
 
@@ -304,7 +306,7 @@ function createStreamRenderer(append: (chunk: string) => void) {
 async function submit(
   question = input.value,
   compare?: ComparePair,
-  options?: { promptName?: string; interactionType?: 'recommendation'; recommendationGuide?: boolean },
+  options?: { promptName?: string; interactionType?: 'recommendation' | 'consult'; recommendationGuide?: boolean },
 ) {
   const content = question.trim()
   if (!content || isSending.value) return
@@ -374,7 +376,11 @@ async function submit(
         ...(compare
           ? { attached_product: compareAttached, prompt_name: '商品对比', interaction_type: 'compare' as const }
           : attached.length
-          ? { attached_product: attached, prompt_name: '商品咨询', interaction_type: 'consult' as const }
+          ? {
+              attached_product: attached,
+              prompt_name: options?.promptName || '商品咨询',
+              interaction_type: (options?.interactionType || 'consult') as 'consult',
+            }
           : options?.promptName || recommendationActive.value
           ? {
               prompt_name: options?.promptName || '商品推荐',
@@ -552,8 +558,12 @@ function handleShortcut(shortcut: ShortcutView) {
     void submit('帮我看看当前有哪些值得关注的平台优惠活动', undefined, { promptName: '优惠活动' })
     return
   }
-  if (shortcut.action_type === 'panel' && ['select', 'compare', 'consult', 'orders'].includes(shortcut.action_value ?? '')) {
-    businessPanel.value = shortcut.action_value as 'select' | 'compare' | 'consult' | 'orders'
+  if (shortcut.action_value === 'rent-calculator') {
+    businessPanel.value = 'rent'
+    return
+  }
+  if (shortcut.action_type === 'panel' && ['select', 'compare', 'consult', 'orders', 'rent'].includes(shortcut.action_value ?? '')) {
+    businessPanel.value = shortcut.action_value as 'select' | 'compare' | 'consult' | 'orders' | 'rent'
     return
   }
   if(shortcut.action_type==='panel'&&shortcut.action_value==='feedback'){openEvaluation();return}
@@ -597,6 +607,12 @@ function consultFromBusinessPanel(products: BusinessProduct[]) {
     } as AttachedProduct
   })
   businessPanel.value = null
+}
+
+function rentFromBusinessPanel(product: BusinessProduct) {
+  consultFromBusinessPanel([product])
+  businessPanel.value = null
+  void submit('帮我试算这款商品不同租期的总租金', undefined, { promptName: '租金试算', interactionType: 'consult' })
 }
 
 function removeAttachedProduct(itemId: string | number) {
@@ -1043,6 +1059,7 @@ function toggleReasoning(message: ChatMessage) {
       @close="businessPanel = null"
       @submit="submitFromBusinessPanel"
       @consult="consultFromBusinessPanel"
+      @rent="rentFromBusinessPanel"
     />
   </main>
 </template>
