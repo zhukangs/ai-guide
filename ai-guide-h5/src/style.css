@@ -92,7 +92,7 @@ h1 { margin: 0; font-size: 26px; line-height: 1.25; letter-spacing: 0; }
 .question-row > svg { color: #8792a5; }
 .question-icon { width: 27px; height: 27px; border-radius: 8px; }
 
-.message-list { min-height: 0; overflow-y: auto; padding: 18px 16px 26px; }
+.message-list { min-height: 0; overflow-y: auto; padding: 18px 16px 26px; overscroll-behavior: contain; }
 .message { margin-bottom: 17px; }
 .message.user {
   max-width: 86%; margin-left: auto;
@@ -210,7 +210,7 @@ h1 { margin: 0; font-size: 26px; line-height: 1.25; letter-spacing: 0; }
 .consult-cards { min-width:0;max-width:100%;align-self:stretch;display:flex;flex-wrap:nowrap;gap:8px;justify-content:flex-end;margin:0;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;touch-action:pan-x;scrollbar-width:none;overscroll-behavior-x:contain;scroll-snap-type:x proximity }
 .consult-cards::-webkit-scrollbar { display: none; }
 .message.user.has-product-list:not(.single-product){width:86%}
-.message.user .consult-cards { width:100%;min-width:0;max-width:100%;justify-content:flex-end;direction:ltr;-webkit-overflow-scrolling:touch;touch-action:none;scroll-snap-type:none }
+.message.user .consult-cards { width:fit-content;min-width:0;max-width:100%;align-self:flex-end;justify-content:flex-end;direction:ltr;-webkit-overflow-scrolling:touch;touch-action:none;scroll-snap-type:none }
 .message.user .consult-cards .consult-card { flex:0 0 160px }
 .message.user.single-product .consult-cards.is-single{width:200px;align-self:flex-end;overflow:hidden}
 .message.user.single-product .consult-cards.is-single .consult-card{flex-basis:200px;width:200px}
