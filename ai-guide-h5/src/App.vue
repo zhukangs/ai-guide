@@ -120,6 +120,7 @@ const sessionId = ref(localStorage.getItem(SESSION_KEY) ?? '')
 const clientId = ref(localStorage.getItem(CLIENT_KEY) ?? createClientId())
 const messages = ref<ChatMessage[]>([])
 const isSending = ref(false)
+const userScrolledUp = ref(false)
 const errorMessage = ref('')
 const lastQuestion = ref('')
 const abortController = ref<AbortController | null>(null)
@@ -239,11 +240,21 @@ onUnmounted(()=>{if(bannerTimer)window.clearInterval(bannerTimer);window.removeE
 
 function updateAppHeight(){document.documentElement.style.setProperty('--app-height',`${window.innerHeight}px`)}
 
-async function scrollToLatest(behavior: ScrollBehavior = 'smooth') {
+async function scrollToLatest(behavior: ScrollBehavior = 'smooth', force = false) {
+  if (!force && userScrolledUp.value) return
   await nextTick()
   const list = messageList.value
   if (!list) return
   list.scrollTo({ top: list.scrollHeight, behavior })
+}
+
+// 流式输出期间跟踪用户是否停留在底部附近；上滑后不再自动跟随，结束时再拉回
+function onMessageListScroll() {
+  if (!isSending.value) return
+  const list = messageList.value
+  if (!list) return
+  const distanceFromBottom = list.scrollHeight - list.scrollTop - list.clientHeight
+  userScrolledUp.value = distanceFromBottom > 80
 }
 
 function resetShortcutBar(){const el=shortcutBar.value;if(el&&el.scrollLeft>0)el.scrollLeft=0}
@@ -340,6 +351,7 @@ async function submit(
   })
   messages.value.push(assistantMessage)
   isSending.value = true
+  userScrolledUp.value = false
   abortController.value = new AbortController()
   let lastStreamScrollAt = 0
   let rawAssistantContent = ''
@@ -353,16 +365,15 @@ async function submit(
       void scrollToLatest()
     }
   })
-  // 思考过程是纯文本，模型按较大 chunk 下发，无需逐字符打字机节流，直接 append 更流畅
-  const appendReasoning = (chunk: string) => {
-    if (!chunk) return
+  // 思考过程同样是逐 token 小 chunk 下发，走打字机渲染队列平滑输出，避免逐 chunk 触发响应式更新导致的卡顿突变
+  const reasoningRenderer = createStreamRenderer((chunk) => {
     assistantMessage.reasoning = (assistantMessage.reasoning ?? '') + chunk
     const now = Date.now()
     if (now - lastStreamScrollAt >= 120) {
       lastStreamScrollAt = now
       void scrollToLatest()
     }
-  }
+  })
   const finalResponse = ref<ChatResponse | null>(null)
   let streamCompleted = false
   await scrollToLatest()
@@ -404,11 +415,12 @@ async function submit(
           void scrollToLatest()
         },
         onThinking: (chunk) => {
-          appendReasoning(chunk)
+          reasoningRenderer.enqueue(chunk)
         },
         onThinkingDone: () => {
           // 后端精确信号：模型从 thinking 切到正文/工具调用，思考过程结束
           assistantMessage.reasoningDone = true
+          void reasoningRenderer.finish()
         },
         onDelta: (chunk) => {
           // 兜底：首个正文 chunk 到达即标记思考结束
@@ -431,13 +443,15 @@ async function submit(
       abortController.value.signal,
     )
     await streamRenderer.finish()
+    await reasoningRenderer.finish()
     // 兜底：流正常结束后确保思考过程标记完成（thinking_done/delta/stage 任意信号未到达时）
+    // 先完成所有数据设置（suggestions/coupons/streamStage），再做最终滚动，
+    // 避免滚动后 DOM 变化导致 distFromBottom 偏移
     assistantMessage.reasoningDone = true
     if (compare) {
       assistantMessage.compareAnalysis = parseCompareAnalysis(rawAssistantContent)
       assistantMessage.content = visibleCompareReply(rawAssistantContent)
     }
-    await scrollToLatest()
     if (streamCompleted) assistantMessage.streamStage = 'completed'
     if (finalResponse.value) {
       if (compare && finalResponse.value.compare_analysis) {
@@ -453,8 +467,10 @@ async function submit(
       assistantMessage.coupons = finalResponse.value.coupons
     }
     if (!assistantMessage.content) assistantMessage.content = '暂时没有生成有效回答。'
+    await scrollToLatest('auto', true)
   } catch (error) {
     streamRenderer.cancel()
+    reasoningRenderer.cancel()
     // 出错/中断时停止思考 spinner，避免一直转
     assistantMessage.reasoningDone = true
     if (error instanceof DOMException && error.name === 'AbortError') {
@@ -470,11 +486,15 @@ async function submit(
     errorMessage.value = error instanceof Error ? error.message : '网络开小差了，请稍后重试。'
   } finally {
     streamRenderer.cancel()
+    reasoningRenderer.cancel()
     // 终极兜底：无论如何离开 submit，思考 spinner 都应停止
     assistantMessage.reasoningDone = true
+    // 先强制拉回底部（用 auto 瞬时滚动，避免 smooth 动画过程中 onMessageListScroll
+    // 误判为用户上滑），再解除 isSending 和 userScrolledUp
+    await scrollToLatest('auto', true)
+    userScrolledUp.value = false
     isSending.value = false
     abortController.value = null
-    await scrollToLatest()
   }
 }
 
@@ -783,7 +803,7 @@ function toggleReasoning(message: ChatMessage) {
       <div v-if="bannersEnabled&&banners.length" class="banner-carousel"><button v-for="(banner,index) in banners" v-show="index===bannerIndex" :key="banner.image_url" type="button" @click="openBanner(banner)"><img :src="banner.image_url" :alt="banner.title||'活动海报'"><span v-if="banner.title">{{banner.title}}</span></button><div v-if="banners.length>1" class="banner-dots"><i v-for="(_,index) in banners" :key="index" :class="{active:index===bannerIndex}" @click="bannerIndex=index"></i></div></div>
     </section>
 
-    <section v-else ref="messageList" class="message-list" aria-live="polite">
+    <section v-else ref="messageList" class="message-list" aria-live="polite" @scroll.passive="onMessageListScroll">
       <template v-for="message in messages" :key="message.id">
       <article
         class="message"
