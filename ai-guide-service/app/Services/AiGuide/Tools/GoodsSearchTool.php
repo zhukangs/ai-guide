@@ -2,6 +2,7 @@
 
 namespace App\Services\AiGuide\Tools;
 
+use App\Services\AiGuide\ProductEnricher;
 use GuzzleHttp\Client;
 use RuntimeException;
 
@@ -10,12 +11,14 @@ class GoodsSearchTool implements ToolInterface
     private $http;
     private $businessApiHost;
     private $defaultTenant;
+    private $enricher;
 
-    public function __construct(Client $http, string $businessApiHost, int $defaultTenant)
+    public function __construct(Client $http, string $businessApiHost, int $defaultTenant, ProductEnricher $enricher = null)
     {
         $this->http = $http;
         $this->businessApiHost = rtrim($businessApiHost, '/');
         $this->defaultTenant = $defaultTenant;
+        $this->enricher = $enricher;
     }
 
     public function name(): string
@@ -114,6 +117,7 @@ class GoodsSearchTool implements ToolInterface
             ];
         }
 
+        // 第一步：构建所有 $row（不含 enrich）
         $simplified = array_map(function ($item) {
             $price = $item['price_info'] ?? [];
             $labels = $item['goods_label'] ?? [];
@@ -134,6 +138,63 @@ class GoodsSearchTool implements ToolInterface
                 ))),
             ];
         }, array_slice($list, 0, $limit));
+
+        // 第二步：批量并发 enrich（缓存命中时零开销，未命中时并发请求 ≈ 单次耗时）
+        if ($this->enricher !== null && !empty($simplified)) {
+            $itemNos = [];
+            foreach ($simplified as $row) {
+                if (!empty($row['item_no'])) {
+                    $itemNos[] = (string) $row['item_no'];
+                }
+            }
+            if (!empty($itemNos)) {
+                $enrichedMap = $this->enricher->enrichItemBatch($itemNos);
+                foreach ($simplified as $idx => $row) {
+                    $no = (string) ($row['item_no'] ?? '');
+                    $enriched = $enrichedMap[$no] ?? null;
+                    if ($enriched === null) {
+                        continue;
+                    }
+                    // 基础信息（sku 接口 item_info 提供）
+                    $row['sub_title'] = $enriched['sub_title'] !== '' ? $enriched['sub_title'] : $row['sub_title'];
+                    $row['brand'] = $enriched['brand_name'] !== '' ? $enriched['brand_name'] : $row['brand'];
+                    // 优惠后日租优先
+                    $row['daily_price'] = $enriched['daily_price'] !== '' && $enriched['daily_price'] !== '0'
+                        ? (float) $enriched['daily_price'] : $row['daily_price'];
+                    // 默认规格拼接
+                    $row['specs'] = implode('、', array_filter([
+                        $enriched['network'], $enriched['memory'], $enriched['color'],
+                    ]));
+                    // 价格体系
+                    $row['period_price'] = $enriched['period_price'];
+                    $row['discount_total_rent'] = $enriched['discount_total_rent'];
+                    $row['official_price'] = $enriched['official_price'];
+                    $row['insurance_price'] = $enriched['insurance_price'];
+                    $row['buyout_price'] = $enriched['buyout_price'];
+                    $row['stock_num'] = $enriched['stock_num'];
+                    $row['rent_count'] = $enriched['rent_count'];
+                    // 租期信息
+                    $row['rent_number'] = $enriched['rent_number'];
+                    $row['rent_desc'] = $enriched['rent_desc'];
+                    $row['rent_number_day'] = $enriched['rent_number_day'];
+                    $row['rent_mode_name'] = $enriched['rent_mode_name'];
+                    // 完整规格选项 + 完整租期方案（供 AI 组织推荐语）
+                    $row['spec_options'] = $enriched['spec_options'];
+                    $row['rent_options'] = $enriched['rent_options'];
+                    // 从完整租期方案组装租期标签
+                    $planLabels = [];
+                    foreach ($enriched['rent_options'] as $ropt) {
+                        $planLabels[] = sprintf('%s(%s期)', $ropt['mode_name'], $ropt['rent_number']);
+                    }
+                    $row['rent_plans'] = array_values(array_unique(array_merge(
+                        $row['rent_plans'],
+                        $enriched['tags'],
+                        $planLabels
+                    )));
+                    $simplified[$idx] = $row;
+                }
+            }
+        }
 
 //        dd([
 //            'success' => true,

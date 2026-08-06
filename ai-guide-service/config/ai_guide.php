@@ -42,6 +42,9 @@ return [
     // Redis key 前缀
     'redis_prefix' => env('AI_GUIDE_REDIS_PREFIX', 'ai_guide:session:'),
 
+    // 商品详情缓存 TTL（秒），ProductEnricher 用 item_no 拉取详情后缓存
+    'product_detail_cache_ttl' => (int) env('AI_GUIDE_PRODUCT_DETAIL_TTL', 3600),
+
     // 系统提示词
     'system_prompt' => "你是\"机汤AI\"，3C数码租赁平台的智能导购助手。\n\n"
         . "【能力边界】\n"

@@ -6,6 +6,7 @@ use App\Services\AiGuide\ChatOrchestrator;
 use App\Services\AiGuide\BusinessApiClient;
 use App\Services\AiGuide\AdminJwtService;
 use App\Services\AiGuide\RuntimeConfigService;
+use App\Services\AiGuide\ProductEnricher;
 use App\Services\AiGuide\ModelClients\ChatClient;
 use App\Services\AiGuide\Tools\GoodsSearchTool;
 use App\Services\AiGuide\Tools\CouponRecommendationTool;
@@ -39,7 +40,8 @@ class AppServiceProvider extends ServiceProvider
             return new GoodsSearchTool(
                 $app->make(Client::class),
                 config('ai_guide.business_api_host', 'http://jtcloudapi.test'),
-                (int) config('ai_guide.default_tenant_id', 1)
+                (int) config('ai_guide.default_tenant_id', 1),
+                $app->make(ProductEnricher::class)
             );
         });
 
@@ -50,6 +52,17 @@ class AppServiceProvider extends ServiceProvider
                 (string) config('ai_guide.business_api_token', ''),
                 (string) config('ai_guide.business_api_token_type', 'Bearer'),
                 (int) config('ai_guide.default_tenant_id', 1)
+            );
+        });
+
+        // 商品数据增强层：单数据源 jt-cloud-api /goods/api/v2/sku 拿全部数据，重建 context
+        $this->app->singleton(ProductEnricher::class, function ($app) {
+            return new ProductEnricher(
+                $app->make(Client::class),
+                $this->getRedisConnection(),
+                (string) config('ai_guide.business_api_host', 'http://jtcloudapi.test'),
+                (int) config('ai_guide.default_tenant_id', 1),
+                (int) config('ai_guide.product_detail_cache_ttl', 3600)
             );
         });
 

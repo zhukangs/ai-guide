@@ -586,26 +586,15 @@ function submitFromBusinessPanel(message: string, payload?: { compare?: CompareP
 }
 
 function consultFromBusinessPanel(products: BusinessProduct[]) {
-  attachedProducts.value = products.map((product) => {
-    const specs = [product.condition, product.memory, product.color].filter(Boolean).join('、')
-    const context = [
-      `商品：${product.title}`,
-      `商品ID：${product.id}`,
-      product.itemNo ? `货号：${product.itemNo}` : '',
-      product.dailyPrice !== '0' ? `日租金：${product.dailyPrice}元` : '',
-      product.rentCount ? `${product.rentCount}人租过` : '',
-      specs ? `规格：${specs}` : '',
-    ].filter(Boolean).join('；')
-    return {
-      item_id: String(product.id),
-      title: product.title,
-      image_url: product.image,
-      daily_price: product.dailyPrice,
-      rent_period_text: product.tags?.[0],
-      tags: product.tags,
-      context,
-    } as AttachedProduct
-  })
+  attachedProducts.value = products.map((product) => ({
+    item_id: String(product.id),
+    title: product.title,
+    image_url: product.image,
+    daily_price: product.dailyPrice,
+    rent_period_text: product.tags?.[0],
+    tags: product.tags,
+    item_no: product.itemNo,
+  }) as AttachedProduct)
   businessPanel.value = null
 }
 
@@ -632,18 +621,8 @@ function businessProductToProduct(product: BusinessProduct): Product {
 }
 
 function businessProductToAttached(product: BusinessProduct): AttachedProduct {
-  const specs = [product.condition, product.memory, product.color].filter(Boolean).join('、')
   return {
     ...businessProductToProduct(product),
-    context: [
-      `商品：${product.title}`,
-      `商品ID：${product.id}`,
-      product.itemNo ? `货号：${product.itemNo}` : '',
-      product.dailyPrice !== '0' ? `日租金：${product.dailyPrice}元` : '',
-      product.rentCount ? `${product.rentCount}人租过` : '',
-      specs ? `规格：${specs}` : '',
-      product.tags.length ? `标签：${product.tags.join('、')}` : '',
-    ].filter(Boolean).join('；'),
     condition: product.condition,
     memory: product.memory,
     color: product.color,

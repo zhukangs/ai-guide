@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Services\AiGuide\ChatOrchestrator;
 use App\Services\AiGuide\Tools\ToolRegistry;
+use App\Services\AiGuide\ProductEnricher;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -20,13 +21,15 @@ class ChatController extends Controller
     private $toolRegistry;
     private $metrics;
     private $records;
+    private $productEnricher;
 
-    public function __construct(ChatOrchestrator $orchestrator, ToolRegistry $toolRegistry, ChatMetricService $metrics, ConversationRecordService $records)
+    public function __construct(ChatOrchestrator $orchestrator, ToolRegistry $toolRegistry, ChatMetricService $metrics, ConversationRecordService $records, ProductEnricher $productEnricher)
     {
         $this->orchestrator  = $orchestrator;
         $this->toolRegistry  = $toolRegistry;
         $this->metrics = $metrics;
         $this->records = $records;
+        $this->productEnricher = $productEnricher;
     }
 
     /**
@@ -50,9 +53,10 @@ class ChatController extends Controller
         $clientId  = $validated['client_id'];
         $startedAt = microtime(true);
         $requestId = (string) Str::uuid();
+        $attachedProduct = $this->enrichProducts($validated['attached_product'], $validated['interaction_type']);
 
         try {
-            $result = $this->orchestrator->chat($sessionId, $message, null, null, $clientId, $validated['prompt_name'] ?: null, $validated['attached_product'], $validated['interaction_type']);
+            $result = $this->orchestrator->chat($sessionId, $message, null, null, $clientId, $validated['prompt_name'] ?: null, $attachedProduct, $validated['interaction_type']);
         } catch (RuntimeException $e) {
             $this->records->record(['session_id'=>$sessionId,'client_id'=>$clientId,'request_id'=>$requestId,'mode'=>'sync','success'=>false,'duration_ms'=>(microtime(true)-$startedAt)*1000,'input'=>$message,'error_message'=>$e->getMessage(),'result'=>[]]);
             $this->metrics->record(['session_id' => $sessionId, 'client_id' => $clientId, 'mode' => 'sync', 'success' => false, 'duration_ms' => (microtime(true) - $startedAt) * 1000, 'input' => $message, 'error_message' => $e->getMessage()]);
@@ -95,7 +99,7 @@ class ChatController extends Controller
         $message   = $validated['message'];
         $clientId  = $validated['client_id'];
         $promptName = $validated['prompt_name'] ?: null;
-        $attachedProduct = $validated['attached_product'];
+        $attachedProduct = $this->enrichProducts($validated['attached_product'], $validated['interaction_type']);
         $interactionType = $validated['interaction_type'];
         $requestId = (string) Str::uuid();
 
@@ -282,6 +286,18 @@ class ChatController extends Controller
             }
         }
         return $normalized;
+    }
+
+    /**
+     * 商品数据增强：用 item_no 调 goods-service 详情接口，重建 context + 补全规格字段。
+     * 失败时降级为前端原始数据，不阻断对话。
+     */
+    private function enrichProducts(array $attachedProducts, string $interactionType): array
+    {
+        if (empty($attachedProducts) || $interactionType === 'recommendation') {
+            return $attachedProducts;
+        }
+        return $this->productEnricher->enrichBatch($attachedProducts, $interactionType);
     }
 
     private function validateClientId(string $clientId): string

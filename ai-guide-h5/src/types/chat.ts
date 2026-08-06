@@ -82,8 +82,8 @@ export interface Coupon {
 
 /** 选中并悬浮在输入框的商品，咨询等场景由前端携带、后端注入【咨询商品】上下文 */
 export interface AttachedProduct extends Product {
-  /** 预拼好的商品上下文文案，后端原样拼到用户提问前供专用提示词引用 */
-  context: string
+  /** 后端 ProductEnricher 重建的完整商品上下文；前端不再构建，仅作兼容 */
+  context?: string
   condition?: string
   memory?: string
   color?: string
