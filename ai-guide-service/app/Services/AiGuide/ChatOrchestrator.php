@@ -173,6 +173,10 @@ class ChatOrchestrator
         }
         $maxToolTurns = $this->runtimeConfig ? (int) $this->runtimeConfig->value('model', 'max_tool_turns', $this->maxToolTurns) : $this->maxToolTurns;
         $maxToolTurns = max(1, min(6, $maxToolTurns));
+        // 商品对比需要搜索两款商品再生成正文，默认 2 轮不够，额外加 1 轮避免兜底回复
+        if ($promptName === '商品对比') {
+            $maxToolTurns = max($maxToolTurns, 3);
+        }
         $history = $this->loadHistory($sessionId);
 
         // 始终使用当前配置，避免历史会话长期沿用已经下线的输出协议。
@@ -265,7 +269,8 @@ class ChatOrchestrator
             }
 
             // 商品推荐只取匹配度最高的 3 款，控制回复长度并保持正文与商品卡片一致。
-            if ($promptName === '商品推荐') {
+            // 商品对比同样限制返回数量，减少 token 消耗，降低多轮调用超时风险。
+            if ($promptName === '商品推荐' || $promptName === '商品对比') {
                 foreach ($response['tool_calls'] as &$toolCall) {
                     if (($toolCall['name'] ?? '') === 'goods_search') {
                         if (!is_array($toolCall['arguments'] ?? null)) {

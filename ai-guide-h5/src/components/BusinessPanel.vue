@@ -11,9 +11,11 @@ import {
   type BusinessOrder,
   type BusinessProduct,
 } from '../api/business'
+import { getProductHistory } from '../api/profile'
+import type { Product } from '../types/chat'
 import type { ComparePair } from '../types/chat'
 
-const props = defineProps<{ mode: 'compare' | 'select' | 'orders' | 'consult' | 'rent' }>()
+const props = defineProps<{ mode: 'compare' | 'select' | 'orders' | 'consult' | 'rent'; clientId?: string }>()
 const emit = defineEmits<{ close: []; submit: [message: string, payload?: { compare?: ComparePair }]; consult: [products: BusinessProduct[]]; rent: [product: BusinessProduct] }>()
 
 // 租金试算的固定推荐位：4 个分类来源，每个带一个营销标签
@@ -185,6 +187,11 @@ async function showCompareSource(source: CompareProductSource) {
     compareSource.value = source
     return
   }
+  if (source === 'history') {
+    compareSource.value = source
+    await loadHistoryProducts()
+    return
+  }
   if (source === 'similar') {
     const first = selectedCompareProducts.value[0]
     if (!first) return
@@ -194,6 +201,38 @@ async function showCompareSource(source: CompareProductSource) {
   }
   compareSource.value = source
   await loadCompareProducts({ source })
+}
+
+// 历史记录来源：把 Product（商品记录）转成 BusinessProduct 供对比选择复用
+function productToBusinessProduct(item: Product): BusinessProduct {
+  return {
+    id: String(item.item_id),
+    itemNo: '',
+    title: item.title,
+    image: item.image_url,
+    dailyPrice: item.daily_price ?? '0',
+    tags: item.tags ?? [],
+    rentCount: '',
+    condition: '',
+    memory: '',
+    color: '',
+  }
+}
+
+async function loadHistoryProducts() {
+  compareLoading.value = true
+  compareError.value = ''
+  currentProductQuery.value = null
+  productHasMore.value = false
+  try {
+    const history = await getProductHistory(props.clientId ?? '')
+    products.value = history.map(productToBusinessProduct)
+  } catch (cause) {
+    compareError.value = cause instanceof Error ? cause.message : '历史记录加载失败'
+    products.value = []
+  } finally {
+    compareLoading.value = false
+  }
 }
 
 async function loadCompareProducts(params: {
@@ -446,6 +485,7 @@ function consultOrder(topic: string) {
           <button type="button" :class="{ active: compareSource === 'recommend' }" @click="showCompareSource('recommend')">推荐</button>
           <button type="button" :class="{ active: compareSource === 'category' }" @click="showCompareSource('category')">分类</button>
           <button type="button" :class="{ active: compareSource === 'search' }" @click="showCompareSource('search')">搜索</button>
+          <button type="button" :class="{ active: compareSource === 'history' }" @click="showCompareSource('history')">历史</button>
           <button type="button" :disabled="!selectedCompareProducts.length" :class="{ active: compareSource === 'similar' }" @click="showCompareSource('similar')">找同款</button>
         </div>
 
@@ -466,6 +506,7 @@ function consultOrder(topic: string) {
         </div>
 
         <p v-else-if="compareSource === 'recommend'" class="compare-source-tip">从当前推荐商品中选择两款进行对比</p>
+        <p v-else-if="compareSource === 'history'" class="compare-source-tip">从你聊过的商品中选择两款进行对比</p>
         <p v-else class="compare-source-tip">根据第一款商品查找同系列、不同规格或成色</p>
 
         <div v-if="compareLoading" class="business-state compare-state"><LoaderCircle :size="22" />商品加载中...</div>
