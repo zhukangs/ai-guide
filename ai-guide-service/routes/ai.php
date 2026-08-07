@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\ChatController;
 use App\Http\Controllers\Api\BusinessController;
 use App\Http\Controllers\Api\PublicConfigController;
 use App\Http\Controllers\Api\FeedbackController;
+use App\Http\Controllers\Api\UserProfileController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -21,6 +22,9 @@ Route::prefix('ai/v1')->group(function () {
     Route::get('/tools', [ChatController::class, 'tools']);
     Route::get('/config', [PublicConfigController::class, 'show']);
     Route::post('/feedback', [FeedbackController::class, 'store']);
+    Route::get('/profile', [UserProfileController::class, 'show']);
+    Route::post('/profile', [UserProfileController::class, 'update']);
+    Route::get('/products/history', [UserProfileController::class, 'productHistory']);
     Route::get('/business/categories', [BusinessController::class, 'categories']);
     Route::get('/business/compare-products', [BusinessController::class, 'compareProducts']);
     Route::get('/business/orders', [BusinessController::class, 'orders']);

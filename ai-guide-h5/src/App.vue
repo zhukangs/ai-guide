@@ -31,12 +31,14 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { deleteChatSession, getChatSession, listChatSessions, streamChatMessage } from './api/chat'
 import { getPublicConfig, type PublicShortcut } from './api/config'
 import { submitFeedback } from './api/feedback'
+import { getProfile, updateProfile, getProductHistory, type UserProfile } from './api/profile'
 import type { BusinessProduct } from './api/business'
 import ProductCard from './components/ProductCard.vue'
 import ComparisonView from './components/ComparisonView.vue'
 import BusinessPanel from './components/BusinessPanel.vue'
 import RecommendationGuide from './components/RecommendationGuide.vue'
 import CouponCards from './components/CouponCards.vue'
+import ProductHistory from './components/ProductHistory.vue'
 import logoUrl from './assets/logo.png'
 import aiGuideIpUrl from './assets/ai-guide-ip.webp'
 import type { AttachedProduct, ChatMessage, ChatResponse, CompareAnalysis, ComparePair, HistorySession, Product } from './types/chat'
@@ -133,6 +135,15 @@ const messageProductTouches = new WeakMap<HTMLElement, { startX: number; scrollL
 const historyOpen = ref(false)
 const profileOpen = ref(false)
 const profileInfo = ref<'help'|'privacy'|null>(null)
+const userProfile = ref<UserProfile>({})
+const profileEditing = ref(false)
+const nicknameInput = ref('')
+const phoneInput = ref('')
+const profileSaving = ref(false)
+const profileTab = ref<'profile'|'products'>('profile')
+const productHistory = ref<Product[]>([])
+const productHistoryLoading = ref(false)
+const productActionProduct = ref<Product | null>(null)
 const evaluationOpen = ref(false)
 const evaluationDone = ref(false)
 let evalDoneTimer: number | undefined
@@ -203,6 +214,12 @@ onMounted(async () => {
   updateAppHeight()
   window.addEventListener('resize', updateAppHeight)
   localStorage.setItem(CLIENT_KEY, clientId.value)
+  // 加载用户资料（昵称/手机号），失败时静默保持匿名
+  getProfile(clientId.value).then((profile) => {
+    userProfile.value = profile
+    nicknameInput.value = profile.nickname ?? ''
+    phoneInput.value = profile.phone ?? ''
+  }).catch(() => {})
   try {
     const config = await getPublicConfig()
     welcomeTitle.value = config.welcome.title
@@ -697,6 +714,77 @@ function openProduct(product: Product) {
   }
 }
 
+// 商品记录点击：弹出操作选择（商品咨询 / 租金试算）
+function openProductAction(product: Product) {
+  productActionProduct.value = product
+}
+
+function productToAttached(product: Product): AttachedProduct {
+  return {
+    ...product,
+    item_id: String(product.item_id),
+    context: [
+      `商品：${product.title}`,
+      `商品ID：${product.item_id}`,
+      product.daily_price && product.daily_price !== '0' ? `日租金：${product.daily_price}元` : '',
+    ].filter(Boolean).join('；'),
+  }
+}
+
+function handleProductAction(action: 'consult' | 'rent') {
+  const product = productActionProduct.value
+  if (!product) return
+  productActionProduct.value = null
+  profileOpen.value = false
+  const attached = productToAttached(product)
+  if (action === 'consult') {
+    attachedProducts.value = [attached]
+  } else {
+    attachedProducts.value = [attached]
+    void submit('帮我试算这款商品不同租期的总租金', undefined, { promptName: '租金试算', interactionType: 'consult' })
+  }
+}
+
+// "我的"面板：打开时加载用户资料 + 商品记录
+function openProfile() {
+  profileOpen.value = true
+  void loadProductHistory()
+}
+
+async function loadProductHistory() {
+  productHistoryLoading.value = true
+  try {
+    productHistory.value = await getProductHistory(clientId.value)
+  } catch {
+    productHistory.value = []
+  } finally {
+    productHistoryLoading.value = false
+  }
+}
+
+async function saveProfile() {
+  const nickname = nicknameInput.value.trim()
+  const phone = phoneInput.value.trim()
+  profileSaving.value = true
+  try {
+    const updated = await updateProfile(clientId.value, {
+      nickname: nickname || undefined,
+      phone: phone || undefined,
+    })
+    userProfile.value = updated
+    profileEditing.value = false
+  } catch (e) {
+    errorMessage.value = e instanceof Error ? e.message : '保存失败，请稍后重试。'
+  } finally {
+    profileSaving.value = false
+  }
+}
+
+function maskPhone(phone: string): string {
+  if (phone.length === 11) return phone.slice(0, 3) + '****' + phone.slice(7)
+  return phone
+}
+
 async function rateMessage(message:ChatMessage,rating:'like'|'dislike'){
   if(message.feedback===rating)return
   try{await submitFeedback({feedback_type:'message',session_id:sessionId.value,client_id:clientId.value,message_ref:message.id,rating,message_excerpt:message.content});message.feedback=rating;flashFeedback(message,'感谢反馈')}catch{errorMessage.value='评价提交失败，请稍后重试。'}
@@ -724,7 +812,7 @@ function toggleReasoning(message: ChatMessage) {
 <template>
   <main class="app-shell" :class="{ 'has-conversation': hasConversation }">
     <header class="topbar">
-      <button class="icon-button" type="button" aria-label="个人设置" title="个人设置" @click="profileOpen=true">
+      <button class="icon-button" type="button" aria-label="个人设置" title="个人设置" @click="openProfile()">
         <UserRound :size="21" />
       </button>
       <div class="brand-lockup">
@@ -1022,7 +1110,105 @@ function toggleReasoning(message: ChatMessage) {
         </button>
       </aside>
     </div>
-    <div v-if="profileOpen" class="history-layer profile-layer" @click.self="profileOpen=false"><aside class="history-drawer profile-drawer"><header class="history-header"><div><span>匿名访客</span><strong>我的</strong></div><button class="icon-button" type="button" title="关闭" @click="profileOpen=false"><X :size="21"/></button></header><div class="profile-menu"><button type="button" @click="profileOpen=false;openEvaluation()"><Star :size="19"/><span><b>服务评价</b><small>告诉我们本次体验如何</small></span><ChevronRight :size="18"/></button><button type="button" @click="profileInfo=profileInfo==='help'?null:'help'"><CircleHelp :size="19"/><span><b>使用帮助</b><small>了解 AI 导购可以做什么</small></span><ChevronDown :size="18"/></button><div v-if="profileInfo==='help'" class="profile-info"><p>描述商品品类、用途、预算和租期，我会基于真实商品数据进行推荐。商品价格与库存请以详情页为准。</p></div><button type="button" @click="profileInfo=profileInfo==='privacy'?null:'privacy'"><ShieldCheck :size="19"/><span><b>隐私与数据</b><small>了解会话和评价数据用途</small></span><ChevronDown :size="18"/></button><div v-if="profileInfo==='privacy'" class="profile-info"><p>会话用于连续对话和服务质量分析；评价用于改进推荐效果。请勿在对话中发送身份证、银行卡等敏感信息。</p></div></div><div class="client-code">匿名访客标识 {{clientId.slice(0,8)}}</div></aside></div>
+    <div v-if="profileOpen" class="history-layer profile-layer" @click.self="profileOpen=false">
+      <aside class="history-drawer profile-drawer">
+        <header class="history-header">
+          <div>
+            <span>{{ userProfile.nickname || '匿名访客' }}</span>
+            <strong>我的</strong>
+          </div>
+          <button class="icon-button" type="button" title="关闭" @click="profileOpen=false">
+            <X :size="21"/>
+          </button>
+        </header>
+
+        <!-- 用户资料卡 -->
+        <div class="profile-card">
+          <div class="profile-avatar">{{ (userProfile.nickname || '访')[0] }}</div>
+          <div class="profile-card-info">
+            <strong>{{ userProfile.nickname || '匿名访客' }}</strong>
+            <small v-if="userProfile.phone">{{ maskPhone(userProfile.phone) }}</small>
+            <small v-else>未绑定手机号</small>
+          </div>
+          <button v-if="!profileEditing" type="button" class="profile-edit-btn" @click="profileEditing=true">编辑</button>
+        </div>
+
+        <!-- 编辑态 -->
+        <div v-if="profileEditing" class="profile-edit">
+          <label class="profile-edit-field">
+            <span>昵称</span>
+            <input v-model="nicknameInput" maxlength="32" placeholder="设置你的昵称" />
+          </label>
+          <label class="profile-edit-field">
+            <span>手机号</span>
+            <input v-model="phoneInput" maxlength="11" placeholder="绑定手机号" type="tel" inputmode="numeric" />
+          </label>
+          <div class="profile-edit-actions">
+            <button type="button" @click="profileEditing=false">取消</button>
+            <button type="button" :disabled="profileSaving" @click="saveProfile">{{ profileSaving ? '保存中...' : '保存' }}</button>
+          </div>
+        </div>
+
+        <!-- Tab 切换 -->
+        <div class="profile-tabs">
+          <button type="button" :class="{active:profileTab==='profile'}" @click="profileTab='profile'">功能</button>
+          <button type="button" :class="{active:profileTab==='products'}" @click="profileTab='products'">商品记录</button>
+        </div>
+
+        <!-- Tab: 功能 -->
+        <div v-if="profileTab==='profile'" class="profile-menu">
+          <button type="button" @click="profileOpen=false;openEvaluation()">
+            <Star :size="19"/><span><b>服务评价</b><small>告诉我们本次体验如何</small></span><ChevronRight :size="18"/>
+          </button>
+          <button type="button" @click="profileInfo=profileInfo==='help'?null:'help'">
+            <CircleHelp :size="19"/><span><b>使用帮助</b><small>了解 AI 导购可以做什么</small></span><ChevronDown :size="18"/>
+          </button>
+          <div v-if="profileInfo==='help'" class="profile-info">
+            <p>描述商品品类、用途、预算和租期，我会基于真实商品数据进行推荐。商品价格与库存请以详情页为准。</p>
+          </div>
+          <button type="button" @click="profileInfo=profileInfo==='privacy'?null:'privacy'">
+            <ShieldCheck :size="19"/><span><b>隐私与数据</b><small>了解会话和评价数据用途</small></span><ChevronDown :size="18"/>
+          </button>
+          <div v-if="profileInfo==='privacy'" class="profile-info">
+            <p>会话用于连续对话和服务质量分析；评价用于改进推荐效果。请勿在对话中发送身份证、银行卡等敏感信息。</p>
+          </div>
+        </div>
+
+        <!-- Tab: 商品记录 -->
+        <div v-if="profileTab==='products'" class="profile-products">
+          <ProductHistory :products="productHistory" :loading="productHistoryLoading" @open="openProductAction" />
+        </div>
+
+        <div class="client-code">匿名访客标识 {{clientId.slice(0,8)}}</div>
+      </aside>
+
+      <!-- 商品操作选择：商品咨询 / 租金试算 -->
+      <Transition name="product-action">
+        <div v-if="productActionProduct" class="product-action-layer" @click.self="productActionProduct=null">
+          <div class="product-action-sheet">
+            <div class="product-action-header">
+              <img v-if="productActionProduct.image_url" :src="productActionProduct.image_url" :alt="productActionProduct.title" />
+              <span v-else class="product-action-placeholder"><Search :size="20" /></span>
+              <div class="product-action-info">
+                <strong>{{ productActionProduct.title }}</strong>
+                <small v-if="productActionProduct.daily_price && productActionProduct.daily_price !== '0'">¥{{ productActionProduct.daily_price }}/天</small>
+              </div>
+            </div>
+            <div class="product-action-buttons">
+              <button type="button" @click="handleProductAction('consult')">
+                <Search :size="20" />
+                <span>商品咨询</span>
+              </button>
+              <button type="button" @click="handleProductAction('rent')">
+                <Calculator :size="20" />
+                <span>租金试算</span>
+              </button>
+            </div>
+            <button type="button" class="product-action-cancel" @click="productActionProduct=null">取消</button>
+          </div>
+        </div>
+      </Transition>
+    </div>
     <Transition name="eval-fade">
       <div v-if="evaluationOpen" class="modal-layer" @click.self="closeEvaluation()">
         <section class="evaluation-modal">
@@ -1055,6 +1241,7 @@ function toggleReasoning(message: ChatMessage) {
     <BusinessPanel
       v-if="businessPanel"
       :mode="businessPanel"
+      :client-id="clientId"
       @close="businessPanel = null"
       @submit="submitFromBusinessPanel"
       @consult="consultFromBusinessPanel"
