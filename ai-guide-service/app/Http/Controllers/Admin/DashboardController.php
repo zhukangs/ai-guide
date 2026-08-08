@@ -64,6 +64,8 @@ class DashboardController extends Controller
             'runtime' => [
                 'model' => $modelConnection['model'],
                 'protocol' => $modelConnection['protocol'],
+                'max_tokens' => $modelConnection['max_tokens'] ?? null,
+                'temperature' => $modelConnection['temperature'] ?? null,
                 'thinking_enabled' => (bool) $runtimeConfig->value('model', 'thinking_enabled', config('ai_guide.qwen.thinking_enabled', false)),
                 'prompt_version' => $activePrompt['version'] ?? null,
                 'release_version' => $release ? $release->release_version : null,

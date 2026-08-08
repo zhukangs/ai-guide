@@ -30,6 +30,8 @@ class ConfigController extends Controller
         $groups['model']['model']=$groups['model']['model']??config('ai_guide.qwen.model','');
         $groups['model']['protocol']=$groups['model']['protocol']??config('ai_guide.qwen.protocol','openai');
         $groups['model']['base_url']=$groups['model']['base_url']??config('ai_guide.qwen.base_url','');
+        $groups['model']['max_tokens']=$groups['model']['max_tokens']??(int)config('ai_guide.qwen.max_tokens',4096);
+        $groups['model']['temperature']=$groups['model']['temperature']??(float)config('ai_guide.qwen.temperature',0.7);
         $hasDbKey=!empty($groups['model']['api_key_encrypted']);unset($groups['model']['api_key_encrypted']);
         $groups['model']['api_key_masked']=$hasDbKey?'已配置（数据库加密）':(config('ai_guide.qwen.api_key')?'已配置（环境变量）':'未配置');
         return response()->json(['groups' => $groups]);
@@ -66,6 +68,18 @@ class ConfigController extends Controller
             $protocol=(string)($values['protocol']??'');if($protocol!==''&&!in_array($protocol,['openai','anthropic'],true))return response()->json(['message'=>'模型协议不合法'],422);
             $baseUrl=trim((string)($values['base_url']??''));if($baseUrl!==''&&!filter_var($baseUrl,FILTER_VALIDATE_URL))return response()->json(['message'=>'模型服务地址不合法'],422);if($baseUrl!=='')$values['base_url']=rtrim(mb_substr($baseUrl,0,255),'/');
             $apiKey=trim((string)($values['api_key']??''));unset($values['api_key']);if($apiKey!=='')$values['api_key_encrypted']=Crypt::encryptString($apiKey);
+            // max_tokens：256-8192 整数
+            if(isset($values['max_tokens'])){
+                $mt=(int)$values['max_tokens'];
+                if($mt<256||$mt>8192)return response()->json(['message'=>'最大输出 Token 须在 256-8192 之间'],422);
+                $values['max_tokens']=$mt;
+            }
+            // temperature：0-2 浮点
+            if(isset($values['temperature'])){
+                $tp=(float)$values['temperature'];
+                if($tp<0||$tp>2)return response()->json(['message'=>'温度须在 0-2 之间'],422);
+                $values['temperature']=round($tp,2);
+            }
         }
 
         DB::transaction(function () use ($values, $group, $operator, $request) {

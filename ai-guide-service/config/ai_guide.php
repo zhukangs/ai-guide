@@ -25,7 +25,7 @@ return [
         'model'           => env('QWEN_MODEL', 'qwen-turbo'),
         'model_prod'      => env('QWEN_MODEL_PROD', 'qwen-max'),
         'timeout'         => (float) env('QWEN_TIMEOUT', 30.0),
-        'max_tokens'      => (int) env('QWEN_MAX_TOKENS', 1200),
+        'max_tokens'      => (int) env('QWEN_MAX_TOKENS', 4096),
         'temperature'     => (float) env('QWEN_TEMPERATURE', 0.7),
         'thinking_enabled' => filter_var(env('QWEN_ENABLE_THINKING', false), FILTER_VALIDATE_BOOLEAN),
         'thinking_budget'  => (int) env('QWEN_THINKING_BUDGET', 1024),

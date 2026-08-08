@@ -13,6 +13,8 @@ const form = reactive({
   api_key_masked: "未配置",
   thinking_enabled: false,
   max_tool_turns: 2,
+  max_tokens: 4096,
+  temperature: 0.7,
 });
 
 async function load() {
@@ -24,6 +26,8 @@ async function load() {
   form.api_key_masked = m.api_key_masked ?? "未配置";
   form.thinking_enabled = m.thinking_enabled ?? false;
   form.max_tool_turns = m.max_tool_turns ?? 2;
+  form.max_tokens = m.max_tokens ?? 4096;
+  form.temperature = m.temperature ?? 0.7;
   form.api_key = "";
 }
 
@@ -36,6 +40,8 @@ async function save() {
         values: {
           thinking_enabled: form.thinking_enabled,
           max_tool_turns: form.max_tool_turns,
+          max_tokens: form.max_tokens,
+          temperature: form.temperature,
           model: form.model,
           protocol: form.protocol,
           base_url: form.base_url,
@@ -79,6 +85,10 @@ onMounted(load);
         ><a-form-item label="深度思考"
           ><a-switch v-model="form.thinking_enabled" /><span class="field-help">开启后，AI 思考过程将在 H5 对话中流式展示（可能增加首字延迟）</span></a-form-item
         ><a-form-item label="最大工具调用轮次"><a-input-number v-model="form.max_tool_turns" :min="1" :max="6" /></a-form-item
+        ><a-form-item label="最大输出 Token"
+          ><a-input-number v-model="form.max_tokens" :min="256" :max="8192" :step="256" /><span class="field-help">控制单次模型回复的最大长度。租金试算/商品对比等场景需要更大值（建议 3000+），普通对话 1200 足够</span></a-form-item
+        ><a-form-item label="温度"
+          ><a-input-number v-model="form.temperature" :min="0" :max="2" :step="0.1" :precision="1" /><span class="field-help">值越低输出越稳定准确（对比/试算建议 0.3-0.5），越高越有创意（推荐建议 0.7）</span></a-form-item
       ></a-form>
     </section>
   </div>

@@ -92,7 +92,12 @@ class ChatClient
 
     public function setMaxTokens(int $maxTokens): void
     {
-        $this->maxTokens = max(32, min(2048, $maxTokens));
+        $this->maxTokens = max(32, min(8192, $maxTokens));
+    }
+
+    public function setTemperature(float $temperature): void
+    {
+        $this->temperature = max(0.0, min(2.0, $temperature));
     }
 
     public function setTimeout(float $seconds): void
@@ -153,7 +158,7 @@ class ChatClient
         }
 
         return [
-            'content'       => $message['content'] ?? '',
+            'content'       => $this->stripThinkTags((string) ($message['content'] ?? '')),
             'reasoning'     => (string) ($message['reasoning_content'] ?? ''),
             'tool_calls'    => $toolCalls,
             'finish_reason' => $resp['choices'][0]['finish_reason'] ?? '',
@@ -176,9 +181,10 @@ class ChatClient
         [$system, $anthropicMessages] = $this->toAnthropicMessages($messages);
 
         $payload = [
-            'model'      => $this->model,
-            'max_tokens' => $this->maxTokens,
-            'messages'   => $anthropicMessages,
+            'model'       => $this->model,
+            'max_tokens'  => $this->maxTokens,
+            'temperature' => $this->temperature,
+            'messages'    => $anthropicMessages,
         ];
         if ($this->thinkingEnabled) {
             $payload['thinking'] = [
@@ -217,11 +223,17 @@ class ChatClient
         $text     = '';
         $reasoning = '';
         $toolCalls = [];
+        $thinkingBlocks = [];
         foreach ($contentBlocks as $block) {
             if (($block['type'] ?? '') === 'text') {
                 $text .= $block['text'] ?? '';
             } elseif (($block['type'] ?? '') === 'thinking') {
                 $reasoning .= (string) ($block['thinking'] ?? '');
+                $thinkingBlocks[] = [
+                    'type'      => 'thinking',
+                    'thinking'  => (string) ($block['thinking'] ?? ''),
+                    'signature' => (string) ($block['signature'] ?? ''),
+                ];
             } elseif (($block['type'] ?? '') === 'tool_use') {
                 $input = $block['input'] ?? [];
                 $toolCalls[] = [
@@ -232,13 +244,22 @@ class ChatClient
             }
         }
 
+        // DeepSeek 模型偶尔将工具调用以 DSML 标记输出为文本，需解析并剥离
+        [$text, $dsmlToolCalls] = $this->extractDsmlToolCalls($text);
+        foreach ($dsmlToolCalls as $tc) {
+            $toolCalls[] = $tc;
+        }
+        // 兜底剥离 imd 标签（模型可能将推理以标签包裹在正文文本中输出）
+        $text = $this->stripThinkTags($text);
+
         return [
-            'content'       => $text,
-            'reasoning'     => $reasoning,
-            'tool_calls'    => $toolCalls,
-            'finish_reason' => $resp['stop_reason'] ?? '',
-            'raw'           => $resp,
-            'usage'         => $this->normalizeUsage($resp['usage'] ?? []),
+            'content'         => $text,
+            'reasoning'       => $reasoning,
+            'thinking_blocks' => $thinkingBlocks,
+            'tool_calls'      => $toolCalls,
+            'finish_reason'   => $resp['stop_reason'] ?? '',
+            'raw'             => $resp,
+            'usage'           => $this->normalizeUsage($resp['usage'] ?? []),
         ];
     }
 
@@ -268,11 +289,14 @@ class ChatClient
         $usage = [];
         $reasoningActive = false; // 是否正处于 reasoning 阶段（已收到过 reasoning_content）
 
+        // 思考标签流式过滤器：与 Anthropic 路径一致，拦截 imd 标签
+        $filteredDelta = $this->createThinkFilter($onDelta, $onThinking, $onThinkingDone);
+
         $this->postSse($this->baseUrl . '/chat/completions', [
             'Authorization' => 'Bearer ' . $this->apiKey,
             'Content-Type'  => 'application/json',
             'Accept'        => 'text/event-stream',
-        ], $payload, function (string $event, string $data) use (&$text, &$reasoning, &$finishReason, &$toolCalls, &$usage, &$reasoningActive, $onDelta, $onThinking, $onThinkingDone): void {
+        ], $payload, function (string $event, string $data) use (&$text, &$reasoning, &$finishReason, &$toolCalls, &$usage, &$reasoningActive, $filteredDelta, $onThinking, $onThinkingDone): void {
             if ($data === '[DONE]') {
                 return;
             }
@@ -295,8 +319,8 @@ class ChatClient
                     $onThinkingDone();
                 }
                 $text .= $content;
-                if ($onDelta !== null) {
-                    $onDelta($content);
+                if ($filteredDelta !== null) {
+                    $filteredDelta($content);
                 }
             }
             // 思考过程增量（enable_thinking 开启时 DashScope 返回 reasoning_content）
@@ -338,6 +362,16 @@ class ChatClient
         });
 
         ksort($toolCalls);
+        // 兜底剥离 imd 标签 + DSML 标记（流式过滤器因截断可能遗留）
+        $text = $this->stripThinkTags($text);
+        [$text, $dsmlToolCalls] = $this->extractDsmlToolCalls($text);
+        foreach ($dsmlToolCalls as $tc) {
+            $toolCalls[] = [
+                'id'             => $tc['id'],
+                'name'           => $tc['name'],
+                'arguments_json' => json_encode($tc['arguments'], JSON_UNESCAPED_UNICODE),
+            ];
+        }
         return [
             'content'       => $text,
             'reasoning'     => $reasoning,
@@ -355,10 +389,11 @@ class ChatClient
     {
         [$system, $anthropicMessages] = $this->toAnthropicMessages($messages);
         $payload = [
-            'model'      => $this->model,
-            'max_tokens' => $this->maxTokens,
-            'messages'   => $anthropicMessages,
-            'stream'     => true,
+            'model'       => $this->model,
+            'max_tokens'  => $this->maxTokens,
+            'temperature' => $this->temperature,
+            'messages'    => $anthropicMessages,
+            'stream'      => true,
         ];
         if ($this->thinkingEnabled) {
             $payload['thinking'] = [
@@ -387,13 +422,21 @@ class ChatClient
         $toolCalls = [];
         $usage = [];
         $reasoningActive = false; // 当前 content_block 是否为 thinking
+        $thinkingBlocks = []; // index => ['thinking'=>string, 'signature'=>string]
+
+        // DSML 流式过滤器：拦截 DeepSeek 偶尔以文本输出的 DSML 工具调用标记，
+        // 防止原始标记透传到前端
+        $dsmlFilteredDelta = $this->createDsmlFilter($onDelta);
+        // 思考标签流式过滤器：模型（如 glm-5.2）可能将推理以 imd 标签包裹在
+        // text_delta 中输出，拦截并重定向到 onThinking，避免思考内容泄露到正文
+        $filteredDelta = $this->createThinkFilter($dsmlFilteredDelta, $onThinking, $onThinkingDone);
 
         $this->postSse($this->baseUrl . '/v1/messages', [
             'x-api-key'         => $this->apiKey,
             'anthropic-version' => '2023-06-01',
             'Content-Type'      => 'application/json',
             'Accept'            => 'text/event-stream',
-        ], $payload, function (string $event, string $data) use (&$text, &$reasoning, &$finishReason, &$toolCalls, &$usage, &$reasoningActive, $onDelta, $onThinking, $onThinkingDone): void {
+        ], $payload, function (string $event, string $data) use (&$text, &$reasoning, &$finishReason, &$toolCalls, &$usage, &$reasoningActive, &$thinkingBlocks, $filteredDelta, $onThinking, $onThinkingDone): void {
             $json = json_decode($data, true);
             if (!is_array($json)) {
                 return;
@@ -414,6 +457,12 @@ class ChatClient
                     $onThinkingDone();
                 }
                 $reasoningActive = $blockType === 'thinking';
+                if ($blockType === 'thinking') {
+                    $thinkingBlocks[$index] = [
+                        'thinking'  => (string) ($block['thinking'] ?? ''),
+                        'signature' => (string) ($block['signature'] ?? ''),
+                    ];
+                }
                 if ($blockType === 'tool_use') {
                     $input = $block['input'] ?? [];
                     $toolCalls[$index] = [
@@ -431,8 +480,8 @@ class ChatClient
                     $chunk = (string) ($delta['text'] ?? '');
                     if ($chunk !== '') {
                         $text .= $chunk;
-                        if ($onDelta !== null) {
-                            $onDelta($chunk);
+                        if ($filteredDelta !== null) {
+                            $filteredDelta($chunk);
                         }
                     }
                 } elseif (($delta['type'] ?? '') === 'thinking_delta') {
@@ -440,10 +489,20 @@ class ChatClient
                     $chunk = (string) ($delta['thinking'] ?? '');
                     if ($chunk !== '') {
                         $reasoning .= $chunk;
+                        if (!isset($thinkingBlocks[$index])) {
+                            $thinkingBlocks[$index] = ['thinking' => '', 'signature' => ''];
+                        }
+                        $thinkingBlocks[$index]['thinking'] .= $chunk;
                         if ($onThinking !== null) {
                             $onThinking($chunk);
                         }
                     }
+                } elseif (($delta['type'] ?? '') === 'signature_delta') {
+                    // thinking block 的签名增量（开启 thinking 时 API 要求后续轮次回传）
+                    if (!isset($thinkingBlocks[$index])) {
+                        $thinkingBlocks[$index] = ['thinking' => '', 'signature' => ''];
+                    }
+                    $thinkingBlocks[$index]['signature'] = (string) ($delta['signature'] ?? '');
                 } elseif (($delta['type'] ?? '') === 'input_json_delta') {
                     if (!isset($toolCalls[$index])) {
                         $toolCalls[$index] = ['id' => '', 'name' => '', 'arguments_json' => ''];
@@ -465,13 +524,36 @@ class ChatClient
         });
 
         ksort($toolCalls);
+        ksort($thinkingBlocks);
+        $thinkingBlocksOut = [];
+        foreach ($thinkingBlocks as $tb) {
+            if ($tb['signature'] !== '' || $tb['thinking'] !== '') {
+                $thinkingBlocksOut[] = [
+                    'type'      => 'thinking',
+                    'thinking'  => $tb['thinking'],
+                    'signature' => $tb['signature'],
+                ];
+            }
+        }
+        // 流式过滤器可能残留缓冲中的 DSML 片段，最终再对完整文本做一次提取
+        [$text, $dsmlToolCalls] = $this->extractDsmlToolCalls($text);
+        // 兜底剥离 imd 标签（流式过滤器因 max_tokens 截断可能遗留未闭合标签）
+        $text = $this->stripThinkTags($text);
+        foreach ($dsmlToolCalls as $i => $tc) {
+            $toolCalls[] = [
+                'id'             => $tc['id'],
+                'name'           => $tc['name'],
+                'arguments_json' => json_encode($tc['arguments'], JSON_UNESCAPED_UNICODE),
+            ];
+        }
         return [
-            'content'       => $text,
-            'reasoning'     => $reasoning,
-            'tool_calls'    => array_values(array_map([$this, 'normalizeStreamToolCall'], $toolCalls)),
-            'finish_reason' => $finishReason,
-            'raw'           => [],
-            'usage'         => $this->normalizeUsage($usage),
+            'content'         => $text,
+            'reasoning'       => $reasoning,
+            'thinking_blocks' => $thinkingBlocksOut,
+            'tool_calls'      => array_values(array_map([$this, 'normalizeStreamToolCall'], $toolCalls)),
+            'finish_reason'   => $finishReason,
+            'raw'             => [],
+            'usage'           => $this->normalizeUsage($usage),
         ];
     }
 
@@ -521,6 +603,16 @@ class ChatClient
 
             if ($role === 'assistant') {
                 $blocks = [];
+                // thinking 开启时，API 要求后续轮次原样回传 thinking block（含 signature）
+                foreach ($msg['thinking_blocks'] ?? [] as $tb) {
+                    if (!empty($tb['signature']) || !empty($tb['thinking'])) {
+                        $blocks[] = [
+                            'type'      => 'thinking',
+                            'thinking'  => (string) ($tb['thinking'] ?? ''),
+                            'signature' => (string) ($tb['signature'] ?? ''),
+                        ];
+                    }
+                }
                 $text = trim((string) ($msg['content'] ?? ''));
                 if ($text !== '') {
                     $blocks[] = ['type' => 'text', 'text' => $text];
@@ -626,6 +718,17 @@ class ChatClient
             ]);
             $response = $streamingHttp->post($url, $options);
 
+            // StreamHandler 不会因 4xx/5xx 抛异常（http_errors 中间件对自定义 handler 生效不完整），
+            // 需要手动检查状态码。非 SSE 的 JSON 错误响应若直接进入 SSE 解析会静默丢失，
+            // 导致上层收到空 content 触发"反复调用工具仍未得出结论"兜底回复。
+            $statusCode = $response->getStatusCode();
+            if ($statusCode >= 400) {
+                $errorBody = (string) $response->getBody();
+                $errorData = json_decode($errorBody, true);
+                $errorMsg = is_array($errorData) ? ($errorData['error']['message'] ?? $errorBody) : $errorBody;
+                throw new RuntimeException('模型服务返回错误 (HTTP ' . $statusCode . ')：' . $errorMsg);
+            }
+
             $body = $response->getBody();
             $stream = $body->detach();
             if (!is_resource($stream)) {
@@ -693,5 +796,303 @@ class ChatClient
 
         $body = json_decode((string) $resp->getBody(), true);
         return is_array($body) ? $body : [];
+    }
+
+    /**
+     * DeepSeek 模型偶尔将工具调用以原生 DSML 标记输出为文本（而非标准 tool_use 块），
+     * 形如 <｜｜DSML｜｜tool_calls>...</｜｜DSML｜｜tool_calls>。
+     * 此方法从文本中剥离 DSML 块，并解析其中的工具调用。
+     *
+     * @return array{0:string,1:array<int,array{id:string,name:string,arguments:array}>}
+     *         [清洗后文本, DSML解析出的工具调用数组]
+     */
+    private function extractDsmlToolCalls(string $text): array
+    {
+        // DSML 使用全角竖线 ｜（U+FF5C），正常中文几乎不出现
+        if (mb_strpos($text, '｜｜DSML') === false) {
+            return [$text, []];
+        }
+
+        $toolCalls = [];
+        // 匹配 <｜｜DSML｜｜invoke name="tool_name">...</｜｜DSML｜｜invoke>
+        $invokePattern = '/<｜｜DSML｜｜invoke\s+name="([^"]+)">(.*?)<\/｜｜DSML｜｜invoke>/us';
+        if (preg_match_all($invokePattern, $text, $invokes, PREG_SET_ORDER)) {
+            foreach ($invokes as $i => $invoke) {
+                $toolName = trim($invoke[1]);
+                $paramsXml = $invoke[2];
+                $args = [];
+                // 匹配 <｜｜DSML｜｜parameter name="key" string="true|false">value</｜｜DSML｜｜parameter>
+                $paramPattern = '/<｜｜DSML｜｜parameter\s+name="([^"]+)"\s+string="(true|false)">(.*?)<\/｜｜DSML｜｜parameter>/us';
+                if (preg_match_all($paramPattern, $paramsXml, $params, PREG_SET_ORDER)) {
+                    foreach ($params as $pm) {
+                        $paramName = trim($pm[1]);
+                        $isString  = $pm[2] === 'true';
+                        $rawValue  = trim($pm[3]);
+                        if ($isString) {
+                            $args[$paramName] = $rawValue;
+                        } elseif (is_numeric($rawValue)) {
+                            $args[$paramName] = strpos($rawValue, '.') !== false
+                                ? (float) $rawValue
+                                : (int) $rawValue;
+                        } else {
+                            $args[$paramName] = $rawValue;
+                        }
+                    }
+                }
+                $toolCalls[] = [
+                    'id'        => 'dsml_' . $i,
+                    'name'      => $toolName,
+                    'arguments' => $args,
+                ];
+            }
+        }
+
+        // 从文本中移除所有 DSML 内容
+        // 先移除完整的 <｜｜DSML｜｜tool_calls>...</｜｜DSML｜｜tool_calls> 块
+        $clean = preg_replace('/<｜｜DSML｜｜tool_calls>.*?<\/｜｜DSML｜｜tool_calls>/us', '', $text);
+        // 移除未包裹在 tool_calls 中的完整 invoke 块（截断/无外层包裹的情况）
+        $clean = preg_replace('/<｜｜DSML｜｜invoke\s+name="[^"]+">.*?<\/｜｜DSML｜｜invoke>/us', '', $clean);
+        // 移除残留的 parameter 块内容（invoke 未闭合时 parameter 值仍会残留）
+        $clean = preg_replace('/<｜｜DSML｜｜parameter\s+name="[^"]+"\s+string="(true|false)">.*?(<\/｜｜DSML｜｜parameter>|$)/us', '', $clean);
+        // 移除残留的 DSML 标签（未闭合或截断的情况）
+        $clean = preg_replace('/<\/?｜｜DSML｜｜[^>]*>/u', '', $clean);
+        $clean = trim((string) $clean);
+
+        return [$clean, $toolCalls];
+    }
+
+    /**
+     * 创建 DSML 感知的流式过滤器：拦截可能包含 DSML 标记的文本块，
+     * 仅将确认非 DSML 的部分透传给前端，避免用户看到原始 DSML 标记。
+     */
+    private function createDsmlFilter(?callable $onDelta): ?callable
+    {
+        if ($onDelta === null) {
+            return null;
+        }
+
+        $buffer = '';
+        $inDsml = false;
+        $startMarker = '<｜'; // 4 字节：0x3C + ｜(U+FF5C 的 3 字节 UTF-8)
+        $startMarkerLen = strlen($startMarker);
+        $endTag = '</｜｜DSML｜｜tool_calls>';
+        $invokeEndTag = '</｜｜DSML｜｜invoke>';
+
+        $filter = function (string $chunk) use ($onDelta, &$buffer, &$inDsml, $startMarker, $startMarkerLen, $endTag, $invokeEndTag, &$filter): void {
+            if ($inDsml) {
+                $buffer .= $chunk;
+                // 优先匹配完整的 tool_calls 闭合标记
+                $endPos = strpos($buffer, $endTag);
+                if ($endPos !== false) {
+                    $after = substr($buffer, $endPos + strlen($endTag));
+                    $buffer = '';
+                    $inDsml = false;
+                    if ($after !== '' && $after !== false) {
+                        $filter($after);
+                    }
+                    return;
+                }
+                // 处理无 tool_calls 外层包裹的情况：匹配 invoke 闭合标记
+                $invokeEndPos = strpos($buffer, $invokeEndTag);
+                if ($invokeEndPos !== false) {
+                    $after = substr($buffer, $invokeEndPos + strlen($invokeEndTag));
+                    $afterTrimmed = ltrim($after);
+                    if ($afterTrimmed === '') {
+                        // 后续内容还未到达（或只有空白），清空缓冲区并保持 DSML 模式
+                        $buffer = '';
+                        return;
+                    }
+                    // 如果后续还有 < 开头（新 invoke 或 tool_calls 闭合），继续缓冲
+                    if ($afterTrimmed[0] === '<') {
+                        $posLt = strpos($after, '<');
+                        $buffer = substr($after, $posLt);
+                        return;
+                    }
+                    // 后续不再是 DSML，退出
+                    $buffer = '';
+                    $inDsml = false;
+                    $filter($after);
+                }
+                return;
+            }
+
+            $buffer .= $chunk;
+
+            // 查找完整的 DSML 起始标记 <｜
+            $start = strpos($buffer, $startMarker);
+            if ($start !== false) {
+                if ($start > 0) {
+                    $onDelta(substr($buffer, 0, $start));
+                }
+                $buffer = substr($buffer, $start);
+                $inDsml = true;
+                // 检查 DSML 块是否在同一缓冲区内已结束
+                $endPos = strpos($buffer, $endTag);
+                if ($endPos !== false) {
+                    $after = substr($buffer, $endPos + strlen($endTag));
+                    $buffer = '';
+                    $inDsml = false;
+                    if ($after !== '' && $after !== false) {
+                        $filter($after);
+                    }
+                }
+                return;
+            }
+
+            // 未发现完整 <｜ 标记。检查 buffer 末尾是否是 <｜ 的前缀
+            // （<｜ 是 4 字节，可能被 chunk 切割，需保留不完整前缀等下一块）
+            $bufLen = strlen($buffer);
+            $keepLen = 0;
+            for ($i = 1; $i <= min($startMarkerLen - 1, $bufLen); $i++) {
+                if (substr($buffer, -$i) === substr($startMarker, 0, $i)) {
+                    $keepLen = $i;
+                }
+            }
+            if ($keepLen > 0) {
+                // 末尾是 <｜ 的不完整前缀，暂存
+                if ($bufLen > $keepLen) {
+                    $onDelta(substr($buffer, 0, $bufLen - $keepLen));
+                }
+                $buffer = substr($buffer, -$keepLen);
+            } else {
+                // 安全透传
+                $onDelta($buffer);
+                $buffer = '';
+            }
+        };
+
+        return $filter;
+    }
+
+    /**
+     * 思考标签流式过滤器：模型（如 glm-5.2）可能将推理内容以 <think>...</think>
+     * 标签包裹在普通 text_delta 中输出。本过滤器拦截这些标签：
+     *   - 标签内的内容重定向到 $onThinking（而非 $onDelta），并触发 $onThinkingDone
+     *   - 标签外的正常文本透传给 $next（通常是 DSML 过滤器 → $onDelta）
+     *   - 处理跨 chunk 的标签前缀碎片，与 createDsmlFilter 的策略一致
+     */
+    private function createThinkFilter(?callable $next, ?callable $onThinking, ?callable $onThinkingDone): ?callable
+    {
+        if ($next === null) {
+            return null;
+        }
+
+        $buffer = '';
+        $inThink = false;
+        $thinkDoneFired = false;
+        $startTag = '<think>';
+        $endTag = '</think>';
+        $startTagLen = strlen($startTag); // 7
+        $endTagLen = strlen($endTag);     // 8
+
+        $filter = function (string $chunk) use ($next, $onThinking, $onThinkingDone, &$buffer, &$inThink, &$thinkDoneFired, $startTag, $endTag, $startTagLen, $endTagLen, &$filter): void {
+            if ($inThink) {
+                $buffer .= $chunk;
+                $endPos = stripos($buffer, $endTag);
+                if ($endPos !== false) {
+                    $thinkContent = substr($buffer, 0, $endPos);
+                    if ($thinkContent !== '' && $onThinking !== null) {
+                        $onThinking($thinkContent);
+                    }
+                    if (!$thinkDoneFired && $onThinkingDone !== null) {
+                        $thinkDoneFired = true;
+                        $onThinkingDone();
+                    }
+                    $after = substr($buffer, $endPos + $endTagLen);
+                    $buffer = '';
+                    $inThink = false;
+                    if ($after !== '' && $after !== false) {
+                        $filter($after);
+                    }
+                    return;
+                }
+                // 未找到闭合标签：将安全部分传给 onThinking，保留可能是标签前缀的尾部
+                $bufLen = strlen($buffer);
+                $keepLen = 0;
+                for ($i = 1; $i <= min($endTagLen - 1, $bufLen); $i++) {
+                    if (strtolower(substr($buffer, -$i)) === substr($endTag, 0, $i)) {
+                        $keepLen = $i;
+                    }
+                }
+                if ($keepLen > 0) {
+                    $passLen = $bufLen - $keepLen;
+                    if ($passLen > 0 && $onThinking !== null) {
+                        $onThinking(substr($buffer, 0, $passLen));
+                    }
+                    $buffer = substr($buffer, -$keepLen);
+                } else {
+                    if ($buffer !== '' && $onThinking !== null) {
+                        $onThinking($buffer);
+                    }
+                    $buffer = '';
+                }
+                return;
+            }
+
+            // 非思考模式
+            $buffer .= $chunk;
+            $start = stripos($buffer, $startTag);
+            if ($start !== false) {
+                if ($start > 0) {
+                    $next(substr($buffer, 0, $start));
+                }
+                $buffer = substr($buffer, $start + $startTagLen);
+                $inThink = true;
+                $thinkDoneFired = false;
+                $endPos = stripos($buffer, $endTag);
+                if ($endPos !== false) {
+                    $thinkContent = substr($buffer, 0, $endPos);
+                    if ($thinkContent !== '' && $onThinking !== null) {
+                        $onThinking($thinkContent);
+                    }
+                    if (!$thinkDoneFired && $onThinkingDone !== null) {
+                        $thinkDoneFired = true;
+                        $onThinkingDone();
+                    }
+                    $after = substr($buffer, $endPos + $endTagLen);
+                    $buffer = '';
+                    $inThink = false;
+                    if ($after !== '' && $after !== false) {
+                        $filter($after);
+                    }
+                }
+                return;
+            }
+
+            // 未找到开标签：检查尾部是否为 <think> 的前缀碎片
+            $bufLen = strlen($buffer);
+            $keepLen = 0;
+            for ($i = 1; $i <= min($startTagLen - 1, $bufLen); $i++) {
+                if (strtolower(substr($buffer, -$i)) === substr($startTag, 0, $i)) {
+                    $keepLen = $i;
+                }
+            }
+            if ($keepLen > 0) {
+                if ($bufLen > $keepLen) {
+                    $next(substr($buffer, 0, $bufLen - $keepLen));
+                }
+                $buffer = substr($buffer, -$keepLen);
+            } else {
+                $next($buffer);
+                $buffer = '';
+            }
+        };
+
+        return $filter;
+    }
+
+    /**
+     * 从最终文本中剥离 <think>...</think> 标签及内容。
+     * 流式过滤器可能因 max_tokens 截断而未能闭合标签，这里做最终兜底。
+     */
+    private function stripThinkTags(string $text): string
+    {
+        // 移除完整的 <think>...</think> 块
+        $text = preg_replace('/<think>.*?<\/think>/uis', '', $text);
+        // 移除未闭合的 <think> 及其后的所有内容（被 max_tokens 截断的情况）
+        $text = preg_replace('/<think>.*$/uis', '', $text);
+        // 移除孤立的 </think>（模型格式不规范时可能出现）
+        $text = preg_replace('/<\/think>/ui', '', $text);
+        return trim($text);
     }
 }

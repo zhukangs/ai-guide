@@ -94,6 +94,9 @@ class ChatOrchestrator
             $connection = $this->runtimeConfig->modelConnection();
             $this->qwen->configure($connection['model'], $connection['protocol'], $connection['api_key'], $connection['base_url']);
             $this->qwen->setThinkingEnabled($thinkingEnabled);
+            // 应用后台可调的生成参数（max_tokens / temperature），覆盖 .env 默认值
+            $this->qwen->setMaxTokens($connection['max_tokens'] ?? 4096);
+            $this->qwen->setTemperature($connection['temperature'] ?? 0.7);
         }
 
         // 思考过程过滤：模型 reasoning 偶尔会逐字复述系统提示词，直接透传会泄露运营资产。
@@ -143,7 +146,7 @@ class ChatOrchestrator
         }
         $visibleUserMessage = $userMessage;
         $messageMetadata = [];
-        // 商品咨询、对比场景：模型读取完整上下文，历史页面只展示用户可见问题。
+        // 商品咨询、对比、租金试算场景：模型读取完整上下文，历史页面只展示用户可见问题。
         if (is_array($attachedProduct) && !empty($attachedProduct)) {
             $contexts = [];
             foreach ($attachedProduct as $ap) {
@@ -153,10 +156,43 @@ class ChatOrchestrator
                 $ctx = trim((string) ($ap['context'] ?? ''));
                 if ($ctx !== '') {
                     $contexts[] = $ctx;
+                } else {
+                    // 兜底：enricher 未构建 context 或前端未传时，用基础字段拼一个
+                    // 避免商品信息对模型完全不可见（如租金试算追问"是哪款商品"）
+                    $fallback = [];
+                    $title = trim((string) ($ap['title'] ?? ''));
+                    if ($title !== '') {
+                        $fallback[] = '商品：' . $title;
+                    }
+                    $itemId = trim((string) ($ap['item_id'] ?? ''));
+                    if ($itemId !== '') {
+                        $fallback[] = '商品ID：' . $itemId;
+                    }
+                    $itemNo = trim((string) ($ap['item_no'] ?? ''));
+                    if ($itemNo !== '') {
+                        $fallback[] = '商品编号：' . $itemNo;
+                    }
+                    $dailyPrice = trim((string) ($ap['daily_price'] ?? ''));
+                    if ($dailyPrice !== '' && $dailyPrice !== '0') {
+                        $fallback[] = '日租金：' . $dailyPrice . '元';
+                    }
+                    $rentPeriod = trim((string) ($ap['rent_period_text'] ?? ''));
+                    if ($rentPeriod !== '') {
+                        $fallback[] = '租赁期：' . $rentPeriod;
+                    }
+                    if (!empty($fallback)) {
+                        $contexts[] = implode('；', $fallback);
+                    }
                 }
             }
             if (!empty($contexts)) {
-                $contextTitle = $interactionType === 'compare' ? '【对比商品】' : '【咨询商品】';
+                if ($interactionType === 'compare') {
+                    $contextTitle = '【对比商品】';
+                } elseif ($promptName === '租金试算') {
+                    $contextTitle = '【租金试算商品】';
+                } else {
+                    $contextTitle = '【咨询商品】';
+                }
                 $userMessage = $contextTitle . implode("\n\n", $contexts) . "\n\n" . $visibleUserMessage;
                 $messageMetadata = [
                     'interaction_type' => $interactionType ?: 'consult',
@@ -171,12 +207,27 @@ class ChatOrchestrator
         if ($thinkingEnabled) {
             $systemPrompt .= "\n\n【思考语言】\n请始终使用简体中文进行思考过程。";
         }
+        // 协议标记强化提醒：模型偶尔漏输出最后一款商品的 [[PRODUCT:]] 标记，
+        // 在系统提示词末尾追加一条强制约束，降低漏标概率（后端/前端另有兜底）。
+        if ($promptName === '商品推荐' || $promptName === '商品对比') {
+            $systemPrompt .= "\n\n【重要：协议标记】\n";
+            $systemPrompt .= "你介绍过的每一款商品（包括最后一款），都必须在该商品信息段末尾单独一行输出 `[[PRODUCT:{item_id}]]`，不得遗漏。\n";
+            $systemPrompt .= "注意：标记必须放在商品段落之后，不要放在段落开头或标题前面；每款商品只输出一个标记，不要在文末重复输出。";
+            $systemPrompt .= "如果是商品对比，还必须在正文结束后依次输出 `[[COMPARE_CARD]]` 和 `[[COMPARE_ANALYSIS]]` JSON 块。";
+        }
+        // 租金试算：用户已通过【租金试算商品】指定商品，模型不应再追问"是哪款商品"
+        if ($promptName === '租金试算' && is_array($attachedProduct) && !empty($attachedProduct)) {
+            $systemPrompt .= "\n\n【重要：已指定商品】\n";
+            $systemPrompt .= "用户已在消息中通过【租金试算商品】附带了指定商品信息，请直接基于该商品试算不同租期的总租金，不要再追问用户是哪款商品。";
+        }
+        // 商品对比：ProductEnricher 已注入完整商品数据，模型无需再搜索补全
+        if ($promptName === '商品对比' && is_array($attachedProduct) && !empty($attachedProduct)) {
+            $systemPrompt .= "\n\n【重要：已注入对比商品数据】\n";
+            $systemPrompt .= "用户消息已通过【对比商品】附带两款商品的完整数据（日租金/每期租金/官方售价/保险费/买断价/成色/规格/租期方案/热度/库存），直接引用即可。\n";
+            $systemPrompt .= "商品亮点用该型号的公开通用卖点撰写，本轮不需要调用 goods_search 工具。";
+        }
         $maxToolTurns = $this->runtimeConfig ? (int) $this->runtimeConfig->value('model', 'max_tool_turns', $this->maxToolTurns) : $this->maxToolTurns;
         $maxToolTurns = max(1, min(6, $maxToolTurns));
-        // 商品对比需要搜索两款商品再生成正文，默认 2 轮不够，额外加 1 轮避免兜底回复
-        if ($promptName === '商品对比') {
-            $maxToolTurns = max($maxToolTurns, 3);
-        }
         $history = $this->loadHistory($sessionId);
 
         // 始终使用当前配置，避免历史会话长期沿用已经下线的输出协议。
@@ -197,6 +248,12 @@ class ChatOrchestrator
         ], function ($value) { return $value !== null; });
 
         $tools   = $this->toolRegistry->schemas();
+        // 商品对比：商品数据已由 ProductEnricher 注入，过滤 goods_search 避免模型浪费轮次搜索薄数据
+        if ($promptName === '商品对比') {
+            $tools = array_values(array_filter($tools, function (array $t): bool {
+                return ($t['function']['name'] ?? '') !== 'goods_search';
+            }));
+        }
         $allToolCalls = [];
         $toolSuccessCount = 0;
         $modelCalls = [];
@@ -264,7 +321,12 @@ class ChatOrchestrator
                     $emitProgress('composing', ['mode' => 'direct']);
                 }
                 $reply = $response['content'];
-                $history[] = ['role' => 'assistant', 'content' => $response['content']];
+                $assistantEntry = ['role' => 'assistant', 'content' => $response['content']];
+                // thinking 开启时，thinking block（含 signature）需存入历史，后续轮次回传给 API
+                if (!empty($response['thinking_blocks'])) {
+                    $assistantEntry['thinking_blocks'] = $response['thinking_blocks'];
+                }
+                $history[] = $assistantEntry;
                 break;
             }
 
@@ -298,6 +360,10 @@ class ChatOrchestrator
                     ];
                 }, $response['tool_calls']),
             ];
+            // thinking 开启时，thinking block（含 signature）需存入历史，后续轮次回传给 API
+            if (!empty($response['thinking_blocks'])) {
+                $assistantMsg['thinking_blocks'] = $response['thinking_blocks'];
+            }
             $history[] = $assistantMsg;
 
             // 依次执行每个工具调用,把结果以 role=tool 回填
@@ -338,6 +404,19 @@ class ChatOrchestrator
 
         $suggestions = $this->followUpSuggestions($promptName, $interactionType, $visibleUserMessage, $attachedProduct, $allToolCalls);
         $coupons = $this->couponCards($allToolCalls);
+
+        // 后端兜底：模型偶尔漏输出 [[PRODUCT:]] 标记，从工具结果补标记到存储回复（影响刷新/历史查看）
+        $replyPatched = $this->ensureProductMarkers($reply, $allToolCalls);
+        if ($replyPatched !== $reply) {
+            $reply = $replyPatched;
+            for ($index = count($history) - 1; $index >= 0; $index--) {
+                if (($history[$index]['role'] ?? '') === 'assistant' && empty($history[$index]['tool_calls'])) {
+                    $history[$index]['content'] = $reply;
+                    break;
+                }
+            }
+        }
+
         if (!empty($suggestions) || !empty($coupons)) {
             for ($index = count($history) - 1; $index >= 0; $index--) {
                 if (($history[$index]['role'] ?? '') === 'assistant' && empty($history[$index]['tool_calls'])) {
@@ -357,9 +436,14 @@ class ChatOrchestrator
             $this->indexSession($clientId, $sessionId);
         }
 
+        $compareAnalysis = $this->parseCompareAnalysis($reply);
+        if ($compareAnalysis === null && $interactionType === 'compare') {
+            $compareAnalysis = $this->generateCompareAnalysisFallback($attachedProduct, $allToolCalls);
+        }
+
         return [
             'reply'      => $this->visibleCompareReply($reply),
-            'compare_analysis' => $this->parseCompareAnalysis($reply),
+            'compare_analysis' => $compareAnalysis,
             'suggestions' => $suggestions,
             'coupons' => $coupons,
             'tool_calls' => $allToolCalls,
@@ -398,7 +482,20 @@ class ChatOrchestrator
             return [];
         }
         $history = json_decode($raw, true);
-        return is_array($history) ? $history : [];
+        if (!is_array($history)) {
+            return [];
+        }
+        // 防御性清理：历史可能因旧版截断逻辑遗留孤立的 tool 消息（无前置 tool_use），
+        // 导致 API 返回 400。加载时也做一次清理，确保已损坏的会话能自愈。
+        $system = $history[0] ?? null;
+        if ($system !== null && ($system['role'] ?? '') === 'system') {
+            $rest = array_slice($history, 1);
+            $rest = $this->trimBrokenToolPairs($rest);
+            $history = array_merge([$system], $rest);
+        } else {
+            $history = $this->trimBrokenToolPairs($history);
+        }
+        return $history;
     }
 
     private function saveHistory(string $sessionId, array $history): void
@@ -408,12 +505,64 @@ class ChatOrchestrator
             $system = $history[0] ?? null;
             $rest   = array_slice($history, 1);
             $rest   = array_slice($rest, count($rest) - ($this->historyLimit - 1));
+            // 修复：固定窗口截断可能切断 assistant(tool_calls) → tool(result) 配对，
+            // 导致孤立的 tool_result 没有对应的 tool_use，API 返回 400。
+            // 截断后清理头部不完整的消息组：
+            $rest = $this->trimBrokenToolPairs($rest);
             $history = $system ? array_merge([$system], $rest) : $rest;
         }
 
         $key = $this->redisPrefix . $sessionId;
         $this->redis->set($key, json_encode($history, JSON_UNESCAPED_UNICODE));
         $this->redis->expire($key, $this->sessionTtl);
+    }
+
+    /**
+     * 清理截断后头部不完整的工具调用配对。
+     * - 移除开头没有前置 assistant(tool_use) 的 tool 消息
+     * - 移除开头 assistant 消息中 tool_calls 没有后续 tool 结果的部分
+     */
+    private function trimBrokenToolPairs(array $messages): array
+    {
+        // 移除开头连续的 tool 消息（它们的 assistant(tool_calls) 已被截断丢弃）
+        while (!empty($messages) && ($messages[0]['role'] ?? '') === 'tool') {
+            array_shift($messages);
+        }
+        // 检查开头的 assistant 是否有 tool_calls 但缺少后续 tool 结果
+        if (!empty($messages)
+            && ($messages[0]['role'] ?? '') === 'assistant'
+            && !empty($messages[0]['tool_calls'])
+        ) {
+            $toolIds = array_column(array_map(function ($tc) {
+                return ['id' => $tc['id'] ?? ''];
+            }, $messages[0]['tool_calls']), 'id');
+            $hasAllResults = true;
+            for ($i = 1; $i < count($messages); $i++) {
+                if (($messages[$i]['role'] ?? '') === 'tool') {
+                    $tid = $messages[$i]['tool_call_id'] ?? '';
+                    $idx = array_search($tid, $toolIds);
+                    if ($idx !== false) {
+                        $toolIds[$idx] = null; // 标记已找到
+                    }
+                } else {
+                    break; // 遇到非 tool 消息，停止检查
+                }
+            }
+            $missing = array_filter($toolIds, function ($id) { return $id !== null; });
+            if (!empty($missing)) {
+                // 该 assistant 的部分 tool_calls 没有对应的 tool 结果，
+                // 移除这些无结果的 tool_calls，只保留文本和有结果的调用
+                $messages[0]['tool_calls'] = array_values(array_filter(
+                    $messages[0]['tool_calls'],
+                    function ($tc) use ($missing) { return !in_array($tc['id'] ?? '', $missing); }
+                ));
+                // 如果所有 tool_calls 都没有结果，整个 assistant 消息可能只剩文本
+                if (empty($messages[0]['tool_calls'])) {
+                    unset($messages[0]['tool_calls']);
+                }
+            }
+        }
+        return $messages;
     }
 
     /**
@@ -709,6 +858,9 @@ class ChatOrchestrator
         // （普通对话里模型可能模仿历史上下文输出这些标记）
         $visible = preg_replace('/`?\[\[COMPARE_CARD\]\]`?/', '', $visible);
         $visible = preg_replace('/`?\[\[COMPARE_ANALYSIS\]\][\s\S]*?\[\[\/COMPARE_ANALYSIS\]\]`?/', '', $visible);
+        // 剥离末尾的结构化 JSON 代码块：模型偶尔以 ```json 格式输出商品结构化数据
+        // （product_ids/product_names/daily_prices 等），而非使用协议标记
+        $visible = preg_replace('/\n*```(?:json)?\s*\{[\s\S]*?\}\s*```\s*$/', '', $visible);
         return trim($visible);
     }
 
@@ -739,6 +891,228 @@ class ChatOrchestrator
             'bHighlights'=>$list($raw['b_highlights']??[]),
             'dimensions'=>$dimensions,
         ];
+    }
+
+    /**
+     * 后端兜底：模型偶尔漏输出 [[PRODUCT:]] 标记，从工具结果补标记到存储回复。
+     * 按 ## 标题段落匹配商品标题，在段落末尾插入标记；无标题时补到文末。
+     */
+    private function ensureProductMarkers(string $reply, array $allToolCalls): string
+    {
+        // 从 goods_search 工具结果收集 item_id => title
+        $products = [];
+        foreach ($allToolCalls as $call) {
+            if (($call['name'] ?? '') !== 'goods_search') continue;
+            $items = (array) ($call['result']['data'] ?? []);
+            foreach ($items as $item) {
+                if (!is_array($item)) continue;
+                $itemId = trim((string) ($item['item_id'] ?? ''));
+                $title  = trim((string) ($item['title'] ?? ''));
+                if ($itemId !== '' && $title !== '' && !isset($products[$itemId])) {
+                    $products[$itemId] = $title;
+                }
+            }
+        }
+        if (empty($products)) return $reply;
+
+        // 已有标记的 item_id
+        $existing = [];
+        if (preg_match_all('/\[\[PRODUCT:([^\]]+)\]\]/', $reply, $matches)) {
+            foreach ($matches[1] as $id) {
+                $existing[trim($id)] = true;
+            }
+        }
+
+        // 收集所有商品段落标题位置（字节偏移）：
+        // ## 标题（标准 markdown）、行首数字编号项（1. 或 1、）
+        // 这些是模型为商品写独立推荐段落的信号；不匹配 **加粗**（那是段内子标题如"推荐理由"）
+        preg_match_all('/^(?:##\s+.+|\d+[.、]\s+.+)$/m', $reply, $headingMatches, PREG_OFFSET_CAPTURE);
+        $headings = $headingMatches[0];
+
+        // 需要插入的标记，记录字节偏移
+        $insertions = [];
+        foreach ($products as $itemId => $title) {
+            if (isset($existing[$itemId])) continue;
+
+            // 取标题前 4 个字符作为匹配片段
+            $titleSlice = mb_substr($title, 0, 4);
+            if (mb_strlen($titleSlice) < 2) continue;
+
+            $sectionEnd = false;
+
+            // 在标题行中匹配商品标题：说明模型为该商品写了推荐段落。
+            // 避免对"仅被提及但未推荐"的商品（如"我也看了 X，但续航较短"）插入卡片。
+            foreach ($headings as $i => $heading) {
+                $headingText = $heading[0];
+                if (mb_strpos($headingText, $titleSlice) !== false) {
+                    $sectionEnd = isset($headings[$i + 1])
+                        ? $headings[$i + 1][1]
+                        : strlen($reply);
+                    break;
+                }
+            }
+
+            if ($sectionEnd !== false) {
+                $insertions[] = ['offset' => (int) $sectionEnd, 'marker' => "\n\n[[PRODUCT:{$itemId}]]"];
+            }
+        }
+
+        if (empty($insertions)) return $reply;
+
+        // 按偏移降序插入，避免位置偏移
+        usort($insertions, function ($a, $b) { return $b['offset'] <=> $a['offset']; });
+        foreach ($insertions as $ins) {
+            $reply = substr($reply, 0, $ins['offset']) . $ins['marker'] . substr($reply, $ins['offset']);
+        }
+
+        return $reply;
+    }
+
+    /**
+     * 对比场景兜底：模型未输出 [[COMPARE_ANALYSIS]] JSON 时，从已增强的 attachedProduct
+     * 或 goods_search 工具结果构造基础对比分析，保证前端 ComparisonView 有数据可渲染。
+     */
+    private function generateCompareAnalysisFallback(?array $attachedProduct, array $allToolCalls): ?array
+    {
+        // 优先用已增强的 attachedProduct（含 condition/memory/color 等规格字段）
+        $products = [];
+        if (is_array($attachedProduct)) {
+            foreach ($attachedProduct as $ap) {
+                if (is_array($ap)) $products[] = $ap;
+            }
+        }
+
+        // 降级：从 goods_search 工具结果取
+        if (count($products) < 2) {
+            $products = [];
+            foreach ($allToolCalls as $call) {
+                if (($call['name'] ?? '') !== 'goods_search') continue;
+                $items = (array) ($call['result']['data'] ?? []);
+                foreach ($items as $item) {
+                    if (is_array($item) && count($products) < 2) {
+                        $products[] = $item;
+                    }
+                }
+                if (count($products) >= 2) break;
+            }
+        }
+
+        if (count($products) < 2) return null;
+
+        $a = $products[0];
+        $b = $products[1];
+
+        $priceA = (float) ($a['daily_price'] ?? 0);
+        $priceB = (float) ($b['daily_price'] ?? 0);
+
+        // 判定胜出方（以日租金为核心指标，低价胜出）
+        $winner = 'tie';
+        if ($priceA > 0 && $priceB > 0) {
+            if ($priceA < $priceB) $winner = 'a';
+            elseif ($priceB < $priceA) $winner = 'b';
+        }
+
+        $titleA = (string) ($a['title'] ?? '商品A');
+        $titleB = (string) ($b['title'] ?? '商品B');
+
+        // 维度对比
+        $dimensions = [];
+        $side = function ($value): string { return in_array($value, ['a', 'b'], true) ? $value : 'tie'; };
+
+        // 日租金
+        $dimensions[] = [
+            'label'  => '日租金',
+            'a'      => $priceA > 0 ? "¥{$priceA}/天" : '-',
+            'b'      => $priceB > 0 ? "¥{$priceB}/天" : '-',
+            'winner' => ($priceA > 0 && $priceB > 0) ? $side($priceA <= $priceB ? 'a' : 'b') : 'tie',
+        ];
+
+        // 成色
+        $condA = (string) ($a['condition'] ?? '');
+        $condB = (string) ($b['condition'] ?? '');
+        if ($condA !== '' || $condB !== '') {
+            $dimensions[] = [
+                'label'  => '成色',
+                'a'      => $condA !== '' ? $condA : '-',
+                'b'      => $condB !== '' ? $condB : '-',
+                'winner' => $this->compareConditionRank($condA, $condB),
+            ];
+        }
+
+        // 存储
+        $memA = (string) ($a['memory'] ?? '');
+        $memB = (string) ($b['memory'] ?? '');
+        if ($memA !== '' || $memB !== '') {
+            $dimensions[] = [
+                'label'  => '存储',
+                'a'      => $memA !== '' ? $memA : '-',
+                'b'      => $memB !== '' ? $memB : '-',
+                'winner' => 'tie',
+            ];
+        }
+
+        // 颜色
+        $colorA = (string) ($a['color'] ?? '');
+        $colorB = (string) ($b['color'] ?? '');
+        if ($colorA !== '' || $colorB !== '') {
+            $dimensions[] = [
+                'label'  => '颜色',
+                'a'      => $colorA !== '' ? $colorA : '-',
+                'b'      => $colorB !== '' ? $colorB : '-',
+                'winner' => 'tie',
+            ];
+        }
+
+        // 亮点摘要
+        $aHighlights = [];
+        if ($priceA > 0 && ($priceB == 0 || $priceA <= $priceB)) $aHighlights[] = '日租金更低';
+        if ($condA !== '' && $condA !== $condB) $aHighlights[] = '成色' . $condA;
+        if ($memA !== '') $aHighlights[] = $memA . '存储';
+
+        $bHighlights = [];
+        if ($priceB > 0 && ($priceA == 0 || $priceB <= $priceA)) $bHighlights[] = '日租金更低';
+        if ($condB !== '' && $condB !== $condA) $bHighlights[] = '成色' . $condB;
+        if ($memB !== '') $bHighlights[] = $memB . '存储';
+
+        // 结论
+        $verdict = $winner === 'a'
+            ? $titleA . '日租金更低，性价比更优'
+            : ($winner === 'b' ? $titleB . '日租金更低，性价比更优' : '两款商品各有优势，建议根据预算与需求选择');
+
+        $aBestFor = $winner === 'a' ? '追求性价比的用户' : '偏好特定规格的用户';
+        $bBestFor = $winner === 'b' ? '追求性价比的用户' : '偏好特定规格的用户';
+
+        $short = function ($value, int $length): string { return mb_substr(trim((string) $value), 0, $length); };
+
+        return [
+            'winner'       => $winner,
+            'verdict'      => $short($verdict, 100),
+            'aBestFor'     => $short($aBestFor, 60),
+            'bBestFor'     => $short($bBestFor, 60),
+            'aHighlights'  => array_slice($aHighlights, 0, 3),
+            'bHighlights'  => array_slice($bHighlights, 0, 3),
+            'dimensions'   => array_slice($dimensions, 0, 4),
+        ];
+    }
+
+    /**
+     * 成色排序：全新 > X成新（数字越大越好）> 其他。
+     */
+    private function compareConditionRank(string $a, string $b): string
+    {
+        if ($a === '' || $b === '') return 'tie';
+        if ($a === $b) return 'tie';
+        $score = function (string $cond): int {
+            if ($cond === '全新') return 100;
+            if (preg_match('/(\d+)\s*成新/u', $cond, $m)) return (int) $m[1];
+            if (mb_strpos($cond, '全新') !== false) return 100;
+            return 0;
+        };
+        $sa = $score($a);
+        $sb = $score($b);
+        if ($sa > $sb) return 'a';
+        if ($sb > $sa) return 'b';
+        return 'tie';
     }
 
     private function indexSession(string $clientId, string $sessionId): void

@@ -58,6 +58,8 @@ class RuntimeConfigService
             'protocol' => $protocol,
             'base_url' => (string) $this->value('model', 'base_url', config('ai_guide.qwen.base_url', $defaultBaseUrl)),
             'api_key' => $key,
+            'max_tokens' => (int) $this->value('model', 'max_tokens', config('ai_guide.qwen.max_tokens', 4096)),
+            'temperature' => (float) $this->value('model', 'temperature', config('ai_guide.qwen.temperature', 0.7)),
         ];
     }
 

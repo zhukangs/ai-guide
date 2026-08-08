@@ -175,7 +175,9 @@ export function buildMessageSegments(message: ChatMessage): MessageSegment[] {
     segments.push({ key: `markdown-${segments.length}`, type: 'markdown', content: remainingMarkdown })
   }
 
-  // 只渲染模型在内联用 [[PRODUCT:id]] 标记的商品；未被标记的商品不在底部集中罗列，
-  // 避免正文里已有的卡片在底部重复出现一遍。
+  // 不再做前端兜底补卡片：仅被模型提及但未推荐的商品（如"我也看了 X，但续航较短"）
+  // 不应出现卡片。模型输出的 [[PRODUCT:]] 标记是推荐意图的唯一来源，后端 ensureProductMarkers
+  // 已对有独立标题段落的商品做兜底，前端只需忠于标记渲染即可。
+
   return segments
 }

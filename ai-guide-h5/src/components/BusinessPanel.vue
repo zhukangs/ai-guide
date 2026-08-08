@@ -80,17 +80,12 @@ const compareSource = ref<CompareProductSource>('recommend')
 const compareLoading = ref(false)
 const compareError = ref('')
 const compareKeyword = ref('')
-const compareRootCategories = ref<BusinessCategory[]>([])
-const compareLeafCategories = ref<Array<BusinessCategory & { pathName: string }>>([])
-const selectedCompareRootId = ref('')
-const selectedCompareCategoryId = ref('')
 
 const title = computed(() => props.mode === 'compare' ? '请选择要对比的商品' : props.mode === 'select' ? '选择想租的商品分类' : props.mode === 'consult' ? '选择想咨询的商品' : props.mode === 'rent' ? '选择要试算租金的商品' : '请选择想要咨询的订单')
 
 onMounted(async () => {
   try {
     if (props.mode === 'compare') {
-      compareRootCategories.value = await loadCategories('0')
       await loadCompareProducts({ source: 'recommend' })
     }
     else if (props.mode === 'consult' || props.mode === 'rent') {
@@ -180,10 +175,6 @@ function resetConsultCategory() {
 
 async function showCompareSource(source: CompareProductSource) {
   if (source === 'search') {
-    compareSource.value = source
-    return
-  }
-  if (source === 'category') {
     compareSource.value = source
     return
   }
@@ -323,32 +314,6 @@ async function searchCompareProducts() {
   await loadCompareProducts({ source: 'search', keyword })
 }
 
-async function changeCompareRoot() {
-  selectedCompareCategoryId.value = ''
-  compareLeafCategories.value = []
-  if (!selectedCompareRootId.value) return
-  compareLoading.value = true
-  compareError.value = ''
-  try {
-    const seconds = await loadCategories(selectedCompareRootId.value)
-    const groups = await Promise.all(seconds.map(async (second) => {
-      if (second.isLeaf) return [{ ...second, pathName: second.name }]
-      const children = second.children.length ? second.children : await loadCategories(second.id)
-      return children.map((child) => ({ ...child, pathName: `${second.name} / ${child.name}` }))
-    }))
-    compareLeafCategories.value = groups.flat()
-  } catch (cause) {
-    compareError.value = cause instanceof Error ? cause.message : '分类加载失败'
-  } finally {
-    compareLoading.value = false
-  }
-}
-
-async function changeCompareCategory() {
-  if (!selectedCompareCategoryId.value) return
-  await loadCompareProducts({ source: 'category', categoryId: selectedCompareCategoryId.value })
-}
-
 function toggleProduct(product: BusinessProduct) {
   if (selectedIds.value.includes(product.id)) {
     selectedCompareProducts.value = selectedCompareProducts.value.filter((selected) => selected.id !== product.id)
@@ -483,7 +448,6 @@ function consultOrder(topic: string) {
       <div v-else-if="mode === 'compare'" class="compare-workspace">
         <div class="compare-source-tabs" role="tablist" aria-label="商品来源">
           <button type="button" :class="{ active: compareSource === 'recommend' }" @click="showCompareSource('recommend')">推荐</button>
-          <button type="button" :class="{ active: compareSource === 'category' }" @click="showCompareSource('category')">分类</button>
           <button type="button" :class="{ active: compareSource === 'search' }" @click="showCompareSource('search')">搜索</button>
           <button type="button" :class="{ active: compareSource === 'history' }" @click="showCompareSource('history')">历史</button>
           <button type="button" :disabled="!selectedCompareProducts.length" :class="{ active: compareSource === 'similar' }" @click="showCompareSource('similar')">找同款</button>
@@ -493,17 +457,6 @@ function consultOrder(topic: string) {
           <label><Search :size="17" /><input v-model="compareKeyword" type="search" placeholder="输入品牌或商品名，如小米15" /></label>
           <button type="submit" :disabled="!compareKeyword.trim()">搜索</button>
         </form>
-
-        <div v-else-if="compareSource === 'category'" class="compare-category-filter">
-          <select v-model="selectedCompareRootId" aria-label="一级分类" @change="changeCompareRoot">
-            <option value="">选择一级分类</option>
-            <option v-for="category in compareRootCategories" :key="category.id" :value="category.id">{{ category.name }}</option>
-          </select>
-          <select v-model="selectedCompareCategoryId" aria-label="具体分类" :disabled="!compareLeafCategories.length" @change="changeCompareCategory">
-            <option value="">选择具体分类</option>
-            <option v-for="category in compareLeafCategories" :key="category.id" :value="category.id">{{ category.pathName }}</option>
-          </select>
-        </div>
 
         <p v-else-if="compareSource === 'recommend'" class="compare-source-tip">从当前推荐商品中选择两款进行对比</p>
         <p v-else-if="compareSource === 'history'" class="compare-source-tip">从你聊过的商品中选择两款进行对比</p>

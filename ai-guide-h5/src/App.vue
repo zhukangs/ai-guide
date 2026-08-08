@@ -281,6 +281,7 @@ function createStreamRenderer(append: (chunk: string) => void) {
   let timer: number | null = null
   let finished = false
   let resolveFinished: (() => void) | null = null
+  let finishPromise: Promise<void> | null = null
 
   const stopTimer = () => {
     if (timer !== null) window.clearInterval(timer)
@@ -307,19 +308,31 @@ function createStreamRenderer(append: (chunk: string) => void) {
 
   return {
     enqueue(chunk: string) {
+      // 新内容在 finish() 后到达（多轮思考场景：turn0 思考 → 搜索 → turn1 思考）：
+      // 重置 finish 状态，让后续 finish() 能创建新的 Promise 等待新内容渲染完毕
+      if (finished && finishPromise) {
+        finished = false
+        finishPromise = null
+        resolveFinished = null
+      }
       queue.push(...Array.from(chunk))
       start()
     },
     finish() {
+      // 缓存 promise：多次调用 finish() 返回同一个 Promise，
+      // 所有 .then() 回调都会在队列排空后触发，避免 resolver 被覆盖丢失
+      if (finishPromise) return finishPromise
       finished = true
       if (!queue.length) {
         stopTimer()
-        return Promise.resolve()
+        finishPromise = Promise.resolve()
+        return finishPromise
       }
-      return new Promise<void>((resolve) => {
+      finishPromise = new Promise<void>((resolve) => {
         resolveFinished = resolve
         start()
       })
+      return finishPromise
     },
     cancel() {
       queue.length = 0
@@ -327,6 +340,7 @@ function createStreamRenderer(append: (chunk: string) => void) {
       stopTimer()
       resolveFinished?.()
       resolveFinished = null
+      finishPromise = null
     },
   }
 }
@@ -375,7 +389,8 @@ async function submit(
   let firstDeltaFired = false
   const streamRenderer = createStreamRenderer((chunk) => {
     rawAssistantContent += chunk
-    assistantMessage.content = compare ? visibleCompareReply(rawAssistantContent) : rawAssistantContent
+    // 所有场景都做清理：剥离 [[COMPARE_ANALYSIS]]、末尾 JSON 代码块等私有/结构化标记
+    assistantMessage.content = visibleCompareReply(rawAssistantContent)
     const now = Date.now()
     if (now - lastStreamScrollAt >= 120) {
       lastStreamScrollAt = now
@@ -393,6 +408,25 @@ async function submit(
   })
   const finalResponse = ref<ChatResponse | null>(null)
   let streamCompleted = false
+  // 思考停止防抖：模型多轮思考（turn0 思考 → 搜索 → turn1 思考）时，
+  // turn0 的 onThinkingDone 不能立即停转圈——要等 800ms 确认没有新一轮思考。
+  // 搜索阶段显式取消计时器（模型搜索后大概率继续思考），onThinking 也取消（重启转圈）。
+  let reasoningStopTimer: number | null = null
+  const scheduleReasoningStop = () => {
+    if (reasoningStopTimer !== null) window.clearTimeout(reasoningStopTimer)
+    reasoningStopTimer = window.setTimeout(() => {
+      reasoningStopTimer = null
+      void reasoningRenderer.finish().then(() => {
+        assistantMessage.reasoningDone = true
+      })
+    }, 800)
+  }
+  const cancelReasoningStop = () => {
+    if (reasoningStopTimer !== null) {
+      window.clearTimeout(reasoningStopTimer)
+      reasoningStopTimer = null
+    }
+  }
   await scrollToLatest()
 
   try {
@@ -424,26 +458,41 @@ async function submit(
         onStage: (stage) => {
           if (stage === 'completed') streamCompleted = true
           else assistantMessage.streamStage = stage
-          if (stage === 'searching') assistantMessage.usedProductSearch = true
-          // 兜底：离开分析阶段即标记思考过程结束（thinking_done 事件未到达时仍生效）
-          if (stage === 'searching' || stage === 'composing' || stage === 'completed') {
-            assistantMessage.reasoningDone = true
+          if (stage === 'searching') {
+            assistantMessage.usedProductSearch = true
+            // 搜索商品阶段：模型搜索后大概率继续思考，取消停止计时器
+            cancelReasoningStop()
+          }
+          // composing/completed：模型在生成正文，思考大概率已结束
+          if (stage === 'composing') {
+            scheduleReasoningStop()
+          }
+          if (stage === 'completed') {
+            // 流结束：等打字机渲染完即停
+            void reasoningRenderer.finish().then(() => {
+              assistantMessage.reasoningDone = true
+            })
           }
           void scrollToLatest()
         },
         onThinking: (chunk) => {
+          // 新一轮思考内容到达：取消待停止计时器，重启转圈
+          cancelReasoningStop()
+          if (assistantMessage.reasoningDone) {
+            assistantMessage.reasoningDone = false
+          }
           reasoningRenderer.enqueue(chunk)
         },
         onThinkingDone: () => {
-          // 后端精确信号：模型从 thinking 切到正文/工具调用，思考过程结束
-          assistantMessage.reasoningDone = true
-          void reasoningRenderer.finish()
+          // 后端信号：模型从 thinking 切到正文/工具。但不立即停转圈——
+          // 模型可能在工具调用后继续思考，用 800ms 防抖确认无新一轮思考
+          scheduleReasoningStop()
         },
         onDelta: (chunk) => {
-          // 兜底：首个正文 chunk 到达即标记思考结束
+          // 兜底：首个正文 chunk 到达，思考大概率已结束，用防抖确认
           if (!firstDeltaFired) {
             firstDeltaFired = true
-            assistantMessage.reasoningDone = true
+            scheduleReasoningStop()
           }
           streamRenderer.enqueue(chunk)
         },
@@ -451,7 +500,10 @@ async function submit(
           const existing = assistantMessage.products ?? []
           const seen = new Set(existing.map((product) => String(product.item_id)))
           const merged = [...existing, ...products.filter((product) => !seen.has(String(product.item_id)))]
-          assistantMessage.products = recommendationActive.value ? merged.slice(0, 3) : merged
+          // 不再截断：保留全部搜索结果，由 [[PRODUCT:]] 标记决定渲染哪些卡片。
+          // 之前 slice(0,3) 按到达顺序截断，会丢掉模型实际推荐但排在后面的商品，
+          // 导致其标记无法匹配到 product 对象、卡片不渲染。
+          assistantMessage.products = merged
         },
         onResult: (response) => {
           finalResponse.value = response
@@ -478,16 +530,23 @@ async function submit(
       const existing = assistantMessage.products ?? []
       const seen = new Set(existing.map((p) => String(p.item_id)))
       const merged = [...existing, ...toolProducts.filter((p) => !seen.has(String(p.item_id)))]
-      const visibleProducts = recommendationActive.value ? merged.slice(0, 3) : merged
-      assistantMessage.products = visibleProducts.length ? visibleProducts : undefined
+      // 不截断：保留全部商品，由 [[PRODUCT:]] 标记决定渲染哪些卡片
+      assistantMessage.products = merged.length ? merged : undefined
       assistantMessage.suggestions = finalResponse.value.suggestions
       assistantMessage.coupons = finalResponse.value.coupons
+      // 使用后端修补后的 reply 覆盖流式内容：后端 ensureProductMarkers 已补全缺失的
+      // [[PRODUCT:]] 标记，覆盖后可确保每个推荐商品都有对应的商品卡片
+      if (finalResponse.value.reply) {
+        rawAssistantContent = finalResponse.value.reply
+        assistantMessage.content = visibleCompareReply(rawAssistantContent)
+      }
     }
     if (!assistantMessage.content) assistantMessage.content = '暂时没有生成有效回答。'
     await scrollToLatest('auto', true)
   } catch (error) {
     streamRenderer.cancel()
     reasoningRenderer.cancel()
+    cancelReasoningStop()
     // 出错/中断时停止思考 spinner，避免一直转
     assistantMessage.reasoningDone = true
     if (error instanceof DOMException && error.name === 'AbortError') {
@@ -504,6 +563,7 @@ async function submit(
   } finally {
     streamRenderer.cancel()
     reasoningRenderer.cancel()
+    cancelReasoningStop()
     // 终极兜底：无论如何离开 submit，思考 spinner 都应停止
     assistantMessage.reasoningDone = true
     // 先强制拉回底部（用 auto 瞬时滚动，避免 smooth 动画过程中 onMessageListScroll
@@ -669,8 +729,12 @@ function businessProductToAttached(product: BusinessProduct): AttachedProduct {
 }
 
 function visibleCompareReply(content: string): string {
+  // 截断 [[COMPARE_ANALYSIS]] 及之后的结构化分析标记
   const markerIndex = content.indexOf('[[COMPARE_ANALYSIS]]')
-  return (markerIndex >= 0 ? content.slice(0, markerIndex) : content).trimEnd()
+  let visible = markerIndex >= 0 ? content.slice(0, markerIndex) : content
+  // 剥离末尾的结构化 JSON 代码块（模型偶尔以 ```json 输出商品数据而非用协议标记）
+  visible = visible.replace(/\n*```(?:json)?\s*\{[\s\S]*?\}\s*```\s*$/, '')
+  return visible.trimEnd()
 }
 
 function parseCompareAnalysis(content: string): CompareAnalysis | undefined {

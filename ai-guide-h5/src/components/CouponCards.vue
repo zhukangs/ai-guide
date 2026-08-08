@@ -86,17 +86,27 @@ async function action(coupon: Coupon) {
     <div v-if="activeCoupon" class="coupon-product-mask" @click.self="closeProducts">
       <section class="coupon-product-panel">
         <header>
-          <div><small>优惠券适用商品</small><strong>{{ activeCoupon.name }}</strong></div>
-          <button type="button" aria-label="关闭" @click="closeProducts"><X :size="22" /></button>
+          <h2>优惠券适用商品</h2>
+          <button type="button" aria-label="关闭" @click="closeProducts"><X :size="24" /></button>
         </header>
         <div class="coupon-product-content">
-          <div v-if="productLoading" class="coupon-product-state"><LoaderCircle :size="24" class="spin" />正在加载适用商品</div>
+          <div v-if="productLoading" class="coupon-product-state"><LoaderCircle :size="24" />正在加载适用商品</div>
           <div v-else-if="productError" class="coupon-product-state error"><CircleAlert :size="24" />{{ productError }}<button type="button" @click="showProducts(activeCoupon)">重新加载</button></div>
           <div v-else-if="!products.length" class="coupon-product-state"><PackageOpen :size="30" />暂无可用商品</div>
           <div v-else class="coupon-product-list">
             <article v-for="product in products" :key="product.id" class="coupon-product-item">
               <img v-if="product.image" :src="product.image" :alt="product.title" />
-              <div><strong>{{ product.title }}</strong><span v-if="product.condition">{{ product.condition }}</span><p><b>¥{{ product.dailyPrice }}</b><small>/天</small></p></div>
+              <span v-else class="coupon-image-empty"></span>
+              <div class="coupon-product-info">
+                <strong>{{ product.title }}</strong>
+                <span v-if="product.condition || product.memory || product.color || product.tags.length" class="coupon-product-tags">
+                  <i v-if="product.condition">{{ product.condition }}</i>
+                  <i v-if="product.memory">{{ product.memory }}</i>
+                  <i v-if="product.color">{{ product.color }}</i>
+                  <i v-for="tag in product.tags" :key="tag">{{ tag }}</i>
+                </span>
+                <span v-if="product.dailyPrice !== '0'" class="coupon-product-price">¥{{ product.dailyPrice }}<small>/天</small><em v-if="product.rentCount">{{ product.rentCount }}人租过</em></span>
+              </div>
             </article>
           </div>
         </div>

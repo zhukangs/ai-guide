@@ -44,7 +44,7 @@ const winnerB = computed(() => props.analysis?.winner === 'b')
     <section class="compare-ai">
       <div class="compare-ai-title">
         <strong>AI 对比建议</strong>
-        <span v-if="loading">分析中</span>
+        <span v-if="loading">生成中</span>
         <span v-else-if="analysis">已生成</span>
         <span v-else>暂未生成</span>
       </div>

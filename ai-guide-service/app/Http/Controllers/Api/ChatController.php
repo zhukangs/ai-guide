@@ -147,6 +147,7 @@ class ChatController extends Controller
                 $send('result', [
                     'session_id'    => $sessionId,
                     'content_format' => 'markdown',
+                    'reply'         => $result['reply'],
                     'tool_calls'    => $result['tool_calls'],
                     'turns'         => $result['turns'],
                     'compare_analysis' => $result['compare_analysis'] ?? null,
