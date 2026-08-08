@@ -70,7 +70,8 @@ class GoodsSearchTool implements ToolInterface
         $page  = max(1, (int) ($args['page'] ?? 1));
         $limit = min(20, max(1, (int) ($args['limit'] ?? 5)));
 
-        $url = $this->businessApiHost . '/goods/api/v2/goods_search/keyword';
+        // 搜索路径走配置：默认 ES 索引接口（goods_search_es/keyword），可经 AI_GUIDE_GOODS_SEARCH_PATH 回退
+        $url = $this->businessApiHost . '/goods/api/v2/' . config('ai_guide.goods_search_path', 'goods_search_es/keyword');
 
         try {
             $resp = $this->http->get($url, [

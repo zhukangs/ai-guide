@@ -80,6 +80,8 @@ class RuntimeConfigService
                 'title' => (string) $this->value('h5', 'welcome_title', '你好，我是机汤 AI'),
                 'copy' => (string) $this->value('h5', 'welcome_copy', '说说用途、预算和租期，我会从真实商品中帮你挑选。'),
             ],
+            // 人工客服链接：后台 h5 组 customer_service_url 优先，未配置时回退环境变量
+            'customer_service_url' => (string) ($this->value('h5', 'customer_service_url', '') ?: config('ai_guide.customer_service_url', '')),
             'thinking_enabled' => (bool) $this->value('model', 'thinking_enabled', false),
             'quick_questions' => array_slice(array_column($questions,'text'), 0, 9),
             'quick_questions_display_count' => 3,

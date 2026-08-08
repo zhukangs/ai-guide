@@ -12,32 +12,67 @@ function escapeRegExp(value: string): string {
 }
 
 /**
- * 模型偶尔会把多个商品标记统一堆在回答末尾。此时根据商品标题段落重新分配卡片，
- * 让历史消息和流式结果都能保持“一段分析 + 对应商品卡”的阅读顺序。
+ * 根据商品标题段落重新分配卡片位置，让卡片紧跟对应商品的分析文案。
+ * 覆盖三种场景：① 全部标记堆在文末；② 部分标记 inline、部分在末尾；
+ * ③ 全部标记 inline。只要每个商品标题能在正文中匹配到标题行就重新分配，
+ * 匹配不到则回退到 inline 逐标记渲染。
  */
 function buildClusteredProductSegments(content: string, productsById: Map<string, Product>): MessageSegment[] | null {
   const markerMatches = [...content.matchAll(/`?\[\[PRODUCT:([^\]\r\n]+)\]\]`?/g)]
   if (markerMatches.length < 2) return null
-  const firstMarkerAt = markerMatches[0].index ?? -1
-  if (firstMarkerAt < 0) return null
-  const markerTail = content.slice(firstMarkerAt).replace(/`?\[\[PRODUCT:[^\]\r\n]+\]\]`?/g, '').replace(/[\s*_-]/g, '')
-  if (markerTail) return null
 
-  const markedProducts = markerMatches
+  // 不再要求所有标记都聚集在文末——混合场景（部分 inline、部分在末尾）同样需要重新分配。
+  // 只要每个商品标题能在正文中匹配到标题行，就把卡片放到对应标题后面；匹配不到则回退到 inline 渲染。
+
+  // 去重：同一 item_id 只保留第一次出现的标记，防止重复卡片和 Vue :key 冲突
+  const seenIds = new Set<string>()
+  const uniqueMatches = markerMatches.filter((match) => {
+    const id = match[1].trim()
+    if (seenIds.has(id)) return false
+    seenIds.add(id)
+    return true
+  })
+
+  const markedProducts = uniqueMatches
     .map((match) => productsById.get(match[1].trim()))
     .filter((product): product is Product => Boolean(product))
-  if (markedProducts.length !== markerMatches.length) return null
+  if (markedProducts.length !== uniqueMatches.length) return null
+
+  // 同标题去重：平台存在同一商品的重复上架（不同 item_id、标题相同，如"理光卡片机"出现两次），
+  // 只保留第一个，避免同一商品标题下渲染多张卡片
+  const seenTitles = new Set<string>()
+  const uniqueProducts = markedProducts.filter((product) => {
+    if (seenTitles.has(product.title)) return false
+    seenTitles.add(product.title)
+    return true
+  })
 
   const cleanContent = content.replace(/`?\[\[PRODUCT:[^\]\r\n]+\]\]`?/g, '').trim()
-  const located = markedProducts.map((product) => {
+
+  // 按标题长度降序匹配：避免短标题（如"MacBook"）误匹配到长标题行（如"MacBook Pro"）
+  const sortedMarked = [...uniqueProducts].sort((a, b) => b.title.length - a.title.length)
+  const usedHeadings = new Set<number>()
+  const located = sortedMarked.map((product) => {
+    // 匹配策略：行首可选 markdown 标题/编号/加粗，后跟商品标题
+    // 不要求整行只有标题——允许标题后有描述文字（如"**商品A** - 描述..."或"1. 商品A：描述"）
     const titlePattern = new RegExp(
-      `^\\s*(?:#{1,6}\\s+)?(?:\\d+[.、]\\s*)?(?:\\*\\*)?${escapeRegExp(product.title)}(?:\\*\\*)?\\s*$`,
-      'im',
+      `^[ \\t]*(?:#{1,6}\\s+)?(?:\\d+[.、)]\\s*)?(?:\\*\\*)?${escapeRegExp(product.title)}`,
+      'gim',
     )
-    const match = titlePattern.exec(cleanContent)
-    return { product, index: match?.index ?? -1 }
+    let match: RegExpExecArray | null
+    let foundIndex = -1
+    while ((match = titlePattern.exec(cleanContent)) !== null) {
+      if (!usedHeadings.has(match.index)) {
+        usedHeadings.add(match.index)
+        foundIndex = match.index
+        break
+      }
+    }
+    return { product, index: foundIndex }
   })
   if (located.some((item) => item.index < 0)) return null
+
+  // 按位置排序，正确分配每段正文 + 商品卡
   located.sort((a, b) => a.index - b.index)
 
   const segments: MessageSegment[] = []
@@ -46,7 +81,7 @@ function buildClusteredProductSegments(content: string, productsById: Map<string
     let end = located[index + 1]?.index ?? cleanContent.length
     let trailing = ''
     if (index === located.length - 1) {
-      const finalSection = /\n\s*(?:#{1,6}\s+)?(?:\*\*)?(?:💡\s*)?(?:下单提醒|选择建议|总结)(?:\*\*)?[：:\s]/i.exec(cleanContent.slice(item.index))
+      const finalSection = /\n\s*(?:#{1,6}\s+)?(?:\*\*)?(?:💡\s*)?(?:下单提醒|选择建议|总结|简单总结|简单说|简单来说|这几款|整体来看)(?:\*\*)?[：:\s里，,]/i.exec(cleanContent.slice(item.index))
       if (finalSection?.index != null) {
         end = item.index + finalSection.index
         trailing = cleanContent.slice(end).trim()
@@ -151,6 +186,7 @@ export function buildMessageSegments(message: ChatMessage): MessageSegment[] {
   const relocatedSegments = buildClusteredProductSegments(content, productsById)
   if (relocatedSegments) return relocatedSegments
   const renderedIds = new Set<string>()
+  const renderedTitles = new Set<string>()
   const segments: MessageSegment[] = []
   let cursor = 0
   let match: RegExpExecArray | null
@@ -163,9 +199,11 @@ export function buildMessageSegments(message: ChatMessage): MessageSegment[] {
 
     const itemId = match[1].trim()
     const product = productsById.get(itemId)
-    if (product && !renderedIds.has(itemId)) {
+    // 同标题去重：不同 item_id 但标题相同（重复上架）只渲染第一张卡片
+    if (product && !renderedIds.has(itemId) && !renderedTitles.has(product.title)) {
       segments.push({ key: `product-${itemId}`, type: 'product', product })
       renderedIds.add(itemId)
+      renderedTitles.add(product.title)
     }
     cursor = match.index + match[0].length
   }

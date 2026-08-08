@@ -23,6 +23,7 @@ const loading = ref(false), generatingQuestion = ref(false), aiGenerating=ref(''
   form = reactive({
     welcome_title: "",
     welcome_copy: "",
+    customer_service_url: "",
     quick_questions: [] as QuickQuestion[],
     quick_questions_display_count: 3,
     guide_section_enabled: true,
@@ -34,6 +35,7 @@ const loading = ref(false), generatingQuestion = ref(false), aiGenerating=ref(''
 async function load() {
   const d = await request<{ groups: any }>("/config");
   Object.assign(form, d.groups.h5 || {});
+  form.customer_service_url = d.groups.h5?.customer_service_url || "";
   form.quick_questions = Array.isArray(d.groups.h5?.quick_questions) ? d.groups.h5.quick_questions.slice(0,9).map((item:any,index:number)=>typeof item==='string'?{text:item,enabled:true,sort:index+1}:{text:item.text||'',enabled:item.enabled!==false,sort:item.sort||index+1}) : [];
   form.quick_questions_display_count=3;
   form.guide_section_enabled=d.groups.h5?.guide_section_enabled!==false;
@@ -96,7 +98,7 @@ async function save() {
   loading.value = true;
   try {
     const values = activeTab.value === 'welcome'
-      ? { welcome_title: form.welcome_title, welcome_copy: form.welcome_copy }
+      ? { welcome_title: form.welcome_title, welcome_copy: form.welcome_copy, customer_service_url: form.customer_service_url.trim() }
       : activeTab.value === 'questions'
         ? {
             quick_questions: form.quick_questions.filter(item=>item.text.trim()).slice(0,9).map((item,index)=>({...item,text:item.text.trim(),sort:index+1})),
@@ -155,6 +157,7 @@ onMounted(load);
             ><a-textarea
               v-model="form.welcome_copy"
               :auto-size="{ minRows: 3, maxRows: 5 }" /><button class="ai-inline-button" type="button" :disabled="!!aiGenerating" @click="generateContent('welcome_copy')"><RefreshCw v-if="aiGenerating==='welcome_copy'" :size="15" class="spin"/><Sparkles v-else :size="15"/>{{aiGenerating==='welcome_copy'?'正在生成欢迎说明…':'AI 生成欢迎说明'}}</button></a-form-item
+          ><a-form-item label="人工客服链接"><a-input v-model="form.customer_service_url" placeholder="https://h5.jitangcn.com/...（留空则显示“即将上线”）"/></a-form-item
         ></a-form>
     </section>
     <section v-else-if="activeTab === 'questions'" class="panel config-list-panel config-tab-panel">

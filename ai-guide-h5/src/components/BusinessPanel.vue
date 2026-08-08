@@ -365,6 +365,12 @@ function rentSelected() {
 function consultOrder(topic: string) {
   const order = selectedOrder.value
   if (!order) return
+  const capabilities = [
+    order.canRelet ? '可续租' : '',
+    order.canReturn ? '可归还' : '',
+    order.canBuyout ? '可买断' : '',
+    order.hasAfterSale ? '有售后工单' : '',
+  ].filter(Boolean)
   const details = [
     `订单号：${order.id}`,
     `商品：${order.title}`,
@@ -372,8 +378,45 @@ function consultOrder(topic: string) {
     order.specification ? `规格/租期：${order.specification}` : '',
     order.rentalAmount ? `总租金：${order.rentalAmount}元` : '',
     order.unpaidBillCount ? `未支付账单：${order.unpaidBillCount}期` : '',
+    order.itemNo ? `商品编号：${order.itemNo}` : '',
+    order.createdAt ? `下单时间：${order.createdAt}` : '',
+    capabilities.length ? `支持的操作：${capabilities.join('、')}` : '',
   ].filter(Boolean).join('；')
-  emit('submit', `我想咨询“${topic}”。${details}。请基于以上订单信息回答；缺少的信息请明确说明，不要猜测。`)
+  emit('submit', `我想咨询"${topic}"。${details}。请基于以上订单信息回答；缺少的信息请明确说明，不要猜测。`)
+}
+
+function orderStatusClass(status: string): string {
+  if (/已取消|审核拒绝/.test(status)) return 'status-error'
+  if (/已完结|已完成|已买断/.test(status)) return 'status-finished'
+  if (/售后|维修/.test(status)) return 'status-warning'
+  return 'status-active'
+}
+
+function analyzeSelectedOrder() {
+  const order = selectedOrder.value
+  if (!order) return
+  const capabilities = [
+    order.canRelet ? '可续租' : '',
+    order.canReturn ? '可归还' : '',
+    order.canBuyout ? '可买断' : '',
+    order.hasAfterSale ? '有售后工单' : '',
+  ].filter(Boolean)
+  const details = [
+    `订单号：${order.id}`,
+    `商品：${order.title}`,
+    order.status ? `当前状态：${order.status}` : '',
+    order.specification ? `规格/租期：${order.specification}` : '',
+    order.rentalAmount ? `总租金：${order.rentalAmount}元` : '',
+    order.unpaidBillCount ? `未支付账单：${order.unpaidBillCount}期` : '',
+    order.itemNo ? `商品编号：${order.itemNo}` : '',
+    order.createdAt ? `下单时间：${order.createdAt}` : '',
+    capabilities.length ? `支持的操作：${capabilities.join('、')}` : '',
+  ].filter(Boolean).join('；')
+  emit('submit', `帮我综合分析这笔订单。${details}。请分析：当前状态是否正常？有没有需要尽快处理的（如未支付账单、即将到期）？有什么注意事项或建议？`)
+}
+
+function goToLogin() {
+  window.location.href = window.location.origin + window.location.pathname
 }
 </script>
 
@@ -386,7 +429,10 @@ function consultOrder(topic: string) {
       </header>
 
       <div v-if="loading" class="business-state"><LoaderCircle :size="24" />正在加载...</div>
-      <div v-else-if="error" class="business-state error">{{ error }}</div>
+      <div v-else-if="error" class="business-state error">
+        <p>{{ error }}</p>
+        <button v-if="/登录/.test(error)" type="button" class="business-state-cta" @click="goToLogin">去登录</button>
+      </div>
 
       <div v-else-if="mode === 'select' || (mode === 'consult' && !selectedConsultCategoryPath)" class="category-cascade">
         <p class="category-hint">{{ mode === 'consult' ? '先选择具体分类，再挑选需要咨询的商品' : '选择具体分类，为你匹配更合适的租赁商品' }}</p>
@@ -578,9 +624,12 @@ function consultOrder(topic: string) {
               <small>{{ order.specification || `订单号：${order.id}` }}</small>
               <span class="order-meta"><b v-if="order.rentalAmount">总租金 ¥{{ order.rentalAmount }}</b><i>尾号 {{ order.id.slice(-6) }}</i></span>
             </span>
-            <span class="order-status">{{ order.status }}</span>
+            <span class="order-status" :class="orderStatusClass(order.status)">{{ order.status }}</span>
           </button>
-          <p v-if="!filteredOrders.length" class="business-empty">{{ orders.length ? '没有符合条件的订单' : '暂无可咨询订单' }}</p>
+          <div v-if="!filteredOrders.length" class="business-empty-rich">
+            <p>{{ orders.length ? '没有符合条件的订单' : '暂无租赁订单' }}</p>
+            <button v-if="!orders.length" type="button" class="business-empty-cta" @click="emit('close')">去逛逛商品</button>
+          </div>
         </div>
 
         <footer v-if="selectedOrder" class="order-actions">
@@ -595,6 +644,7 @@ function consultOrder(topic: string) {
             <button v-if="selectedOrder.canReturn" type="button" @click="consultOrder('如何归还商品')"><strong>归还商品</strong><small>归还流程与物流</small></button>
             <button v-if="selectedOrder.canBuyout" type="button" @click="consultOrder('如何买断商品')"><strong>申请买断</strong><small>查看买断条件</small></button>
             <button type="button" @click="consultOrder('售后与订单异常')"><strong>{{ selectedOrder.hasAfterSale ? '查看售后' : '售后问题' }}</strong><small>异常、维修与客服</small></button>
+            <button type="button" class="order-action-full" @click="analyzeSelectedOrder"><strong>综合分析</strong><small>智能分析订单状况</small></button>
           </div>
         </footer>
       </div>

@@ -209,7 +209,7 @@ class ChatOrchestrator
         }
         // 协议标记强化提醒：模型偶尔漏输出最后一款商品的 [[PRODUCT:]] 标记，
         // 在系统提示词末尾追加一条强制约束，降低漏标概率（后端/前端另有兜底）。
-        if ($promptName === '商品推荐' || $promptName === '商品对比') {
+        if ($promptName === '商品推荐' || $promptName === '商品对比' || $promptName === '猜你喜欢') {
             $systemPrompt .= "\n\n【重要：协议标记】\n";
             $systemPrompt .= "你介绍过的每一款商品（包括最后一款），都必须在该商品信息段末尾单独一行输出 `[[PRODUCT:{item_id}]]`，不得遗漏。\n";
             $systemPrompt .= "注意：标记必须放在商品段落之后，不要放在段落开头或标题前面；每款商品只输出一个标记，不要在文末重复输出。";
@@ -225,6 +225,16 @@ class ChatOrchestrator
             $systemPrompt .= "\n\n【重要：已注入对比商品数据】\n";
             $systemPrompt .= "用户消息已通过【对比商品】附带两款商品的完整数据（日租金/每期租金/官方售价/保险费/买断价/成色/规格/租期方案/热度/库存），直接引用即可。\n";
             $systemPrompt .= "商品亮点用该型号的公开通用卖点撰写，本轮不需要调用 goods_search 工具。";
+        }
+        // 猜你喜欢：用户浏览过的商品记录已注入为【咨询商品】，作为兴趣偏好信号
+        if ($promptName === '猜你喜欢' && is_array($attachedProduct) && !empty($attachedProduct)) {
+            $systemPrompt .= "\n\n【重要：用户浏览历史】\n";
+            $systemPrompt .= "用户提供的【咨询商品】是用户之前浏览过的商品记录，反映用户的兴趣偏好。\n";
+            $systemPrompt .= "请基于这些商品的品类、价位、特征，调用 goods_search 搜索并推荐用户可能喜欢的其他商品。\n";
+            $systemPrompt .= "不要推荐用户已浏览过的商品，要推荐新的、相似的商品。\n";
+            $systemPrompt .= "搜索关键词必须与用户浏览商品的品类高度相关，严禁跨品类推荐（如用户浏览的是数码/电器，不得推荐箱包、服饰、美妆等无关品类）。\n";
+            $systemPrompt .= "推荐商品应与用户浏览商品属于相同或相近品类，价位区间也要参考用户浏览记录。\n";
+            $systemPrompt .= "每个推荐商品必须单独一行输出 [[PRODUCT:{item_id}]] 标记。";
         }
         $maxToolTurns = $this->runtimeConfig ? (int) $this->runtimeConfig->value('model', 'max_tool_turns', $this->maxToolTurns) : $this->maxToolTurns;
         $maxToolTurns = max(1, min(6, $maxToolTurns));
@@ -414,6 +424,28 @@ class ChatOrchestrator
                     $history[$index]['content'] = $reply;
                     break;
                 }
+            }
+        }
+
+        // 历史商品兜底：follow-up 回复常直接引用历史商品而不重新搜索（本轮无 goods_search 结果）。
+        // 只要回复中出现商品标题，就补 [[PRODUCT:]] 标记到文末，并把商品数据推给前端渲染卡片，
+        // 保证"回复里出现商品 → 底部有对应卡片（下单入口）"。
+        $historyProductPool = $this->historyProductPool($history);
+        if (!empty($historyProductPool)) {
+            list($replyWithHistory, $matchedHistoryProducts) = $this->ensureHistoryProductMarkers($reply, $historyProductPool);
+            if ($replyWithHistory !== $reply) {
+                $reply = $replyWithHistory;
+                for ($index = count($history) - 1; $index >= 0; $index--) {
+                    if (($history[$index]['role'] ?? '') === 'assistant' && empty($history[$index]['tool_calls'])) {
+                        $history[$index]['content'] = $reply;
+                        break;
+                    }
+                }
+            }
+            // 只要回复引用了历史商品（无论是否补了新标记），都推送商品数据，
+            // 否则前端 products 为空、reply 里的标记匹配不到商品对象、卡片不渲染。
+            if ($onProducts !== null && !empty($matchedHistoryProducts)) {
+                $onProducts($matchedHistoryProducts);
             }
         }
 
@@ -750,6 +782,9 @@ class ChatOrchestrator
                 ? ['按租金和使用周期怎么选？', '这些商品分别更适合谁？', '下单前需要确认哪些信息？']
                 : ['这款适合短期租用吗？', '租赁时要注意哪些信息？', '还有相似商品可以推荐吗？'];
         }
+        if ($promptName === '猜你喜欢') {
+            return ['换个品类推荐？', '帮我对比前两款', '预算更低的有哪些？'];
+        }
         if ($promptName === '商品推荐' || !empty($toolCalls)) {
             return ['更看重性价比应该选哪款？', '短租和长租分别怎么选？', '帮我对比前两款商品'];
         }
@@ -899,6 +934,9 @@ class ChatOrchestrator
      */
     private function ensureProductMarkers(string $reply, array $allToolCalls): string
     {
+        // 去重：模型可能对同一商品输出多个 [[PRODUCT:]] 标记，只保留第一次出现的
+        $reply = $this->dedupProductMarkers($reply);
+
         // 从 goods_search 工具结果收集 item_id => title
         $products = [];
         foreach ($allToolCalls as $call) {
@@ -930,31 +968,46 @@ class ChatOrchestrator
         $headings = $headingMatches[0];
 
         // 需要插入的标记，记录字节偏移
+        $usedHeadings = [];
         $insertions = [];
         foreach ($products as $itemId => $title) {
             if (isset($existing[$itemId])) continue;
 
-            // 取标题前 4 个字符作为匹配片段
-            $titleSlice = mb_substr($title, 0, 4);
-            if (mb_strlen($titleSlice) < 2) continue;
+            // 匹配策略：先全标题匹配，再退化到前 4 字符前缀
+            // 已使用的标题不再重复匹配，防止多商品匹配到同一段落
+            $sectionEnd = null;
 
-            $sectionEnd = false;
-
-            // 在标题行中匹配商品标题：说明模型为该商品写了推荐段落。
-            // 避免对"仅被提及但未推荐"的商品（如"我也看了 X，但续航较短"）插入卡片。
+            // 第一轮：全标题匹配
             foreach ($headings as $i => $heading) {
-                $headingText = $heading[0];
-                if (mb_strpos($headingText, $titleSlice) !== false) {
-                    $sectionEnd = isset($headings[$i + 1])
-                        ? $headings[$i + 1][1]
-                        : strlen($reply);
+                if (isset($usedHeadings[$i])) continue;
+                if (mb_strpos($heading[0], $title) !== false) {
+                    $usedHeadings[$i] = true;
+                    $sectionEnd = isset($headings[$i + 1]) ? $headings[$i + 1][1] : strlen($reply);
                     break;
                 }
             }
 
-            if ($sectionEnd !== false) {
-                $insertions[] = ['offset' => (int) $sectionEnd, 'marker' => "\n\n[[PRODUCT:{$itemId}]]"];
+            // 第二轮：退化到前 4 字符前缀（处理模型缩写/截断标题的情况）
+            if ($sectionEnd === null) {
+                $titleSlice = mb_substr($title, 0, 4);
+                if (mb_strlen($titleSlice) >= 2) {
+                    foreach ($headings as $i => $heading) {
+                        if (isset($usedHeadings[$i])) continue;
+                        if (mb_strpos($heading[0], $titleSlice) !== false) {
+                            $usedHeadings[$i] = true;
+                            $sectionEnd = isset($headings[$i + 1]) ? $headings[$i + 1][1] : strlen($reply);
+                            break;
+                        }
+                    }
+                }
             }
+
+            // 兜底：模型未按 `## 标题` 段落输出（如简短 follow-up 回复）时，
+            // 补到文末，保证工具返回的每个商品都有对应卡片（下单入口）
+            if ($sectionEnd === null) {
+                $sectionEnd = strlen($reply);
+            }
+            $insertions[] = ['offset' => (int) $sectionEnd, 'marker' => "\n\n[[PRODUCT:{$itemId}]]"];
         }
 
         if (empty($insertions)) return $reply;
@@ -966,6 +1019,88 @@ class ChatOrchestrator
         }
 
         return $reply;
+    }
+
+    /**
+     * 从历史 tool 消息中收集全部商品数据（含图片/价格），供 follow-up 引用兜底。
+     */
+    private function historyProductPool(array $history): array
+    {
+        $pool = [];
+        foreach ($history as $message) {
+            if (($message['role'] ?? '') !== 'tool') continue;
+            $toolResult = json_decode((string) ($message['content'] ?? ''), true);
+            if (!is_array($toolResult)) continue;
+            foreach ($this->historyProducts((array) ($toolResult['data'] ?? [])) as $product) {
+                $itemId = (string) ($product['item_id'] ?? '');
+                if ($itemId !== '') {
+                    $pool[$itemId] = $product;
+                }
+            }
+        }
+        return array_values($pool);
+    }
+
+    /**
+     * 历史商品兜底：follow-up 回复常直接引用历史商品而不重新搜索（本轮 tool_calls 为空），
+     * 此时回复中出现商品标题却无 [[PRODUCT:]] 标记、前端也就拿不到商品数据渲染卡片。
+     * 按标题（全标题或前 4 字符前缀）匹配回复，把匹配商品的标记补到文末。
+     */
+    private function ensureHistoryProductMarkers(string $reply, array $pool): array
+    {
+        $existing = [];
+        if (preg_match_all('/\[\[PRODUCT:([^\]]+)\]\]/', $reply, $matches)) {
+            foreach ($matches[1] as $id) {
+                $existing[trim($id)] = true;
+            }
+        }
+        $matchedProducts = [];
+        $usedTitles = [];
+        foreach ($pool as $product) {
+            $itemId = trim((string) ($product['item_id'] ?? ''));
+            $title = trim((string) ($product['title'] ?? ''));
+            if ($itemId === '' || $title === '') continue;
+            if (isset($usedTitles[$title])) continue; // 同标题（重复上架）只处理一次
+            // 已有标记的商品同样参与"引用匹配"：前端渲染卡片需要商品数据，
+            // 仅推送补了新标记的商品会漏掉模型已自行输出标记的情况
+            $hit = isset($existing[$itemId]);
+            if (!$hit) {
+                $hit = mb_strpos($reply, $title) !== false;
+            }
+            if (!$hit) {
+                // 前缀匹配：用标题长度一半（至少 5 字符），避免"联想小新"等品牌词把未提及的同系商品误匹配进来
+                $prefixLen = max(5, (int) (mb_strlen($title) / 2));
+                $hit = mb_strpos($reply, mb_substr($title, 0, $prefixLen)) !== false;
+            }
+            if ($hit) {
+                $usedTitles[$title] = true;
+                $matchedProducts[] = $product;
+                if (!isset($existing[$itemId])) {
+                    $existing[$itemId] = true;
+                    $reply .= "\n\n[[PRODUCT:{$itemId}]]";
+                }
+            }
+        }
+        return [$reply, $matchedProducts];
+    }
+
+    /**
+     * 去重：模型可能对同一商品输出多个 [[PRODUCT:]] 标记。
+     * 只保留每个 item_id 第一次出现的标记，防止前端渲染重复商品卡片。
+     */
+    private function dedupProductMarkers(string $reply): string
+    {
+        $seen = [];
+        $reply = preg_replace_callback('/`?\[\[PRODUCT:([^\]]+)\]\]`?/', function ($m) use (&$seen) {
+            $id = trim($m[1]);
+            if (isset($seen[$id])) {
+                return '';  // 删除重复标记
+            }
+            $seen[$id] = true;
+            return $m[0];  // 保留第一次出现的标记
+        }, $reply);
+        // 清理删除后可能残留的多余空行
+        return preg_replace('/\n{3,}/', "\n\n", $reply);
     }
 
     /**

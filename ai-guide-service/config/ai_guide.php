@@ -16,6 +16,10 @@ return [
     'business_api_token' => env('JT_CLOUD_API_TOKEN', ''),
     'business_api_token_type' => env('JT_CLOUD_API_TOKEN_TYPE', 'Bearer'),
 
+    // 商品搜索接口路径：默认走 ES 索引（goods_search_es/keyword，命中更全、响应更稳），
+    // 如需回退到原接口（goods_search/keyword）改环境变量 AI_GUIDE_GOODS_SEARCH_PATH 即可
+    'goods_search_path' => env('AI_GUIDE_GOODS_SEARCH_PATH', 'goods_search_es/keyword'),
+
     // 通义千问 DashScope 配置
     'qwen' => [
         // 协议：openai (compatible-mode/v1, 普通 sk- key) | anthropic (coding.dashscope/apps/anthropic, sk-sp- 订阅 key)

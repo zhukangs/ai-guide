@@ -51,7 +51,9 @@ class BusinessApiClient
         $limit = max(1, min(20, $limit));
 
         if ($source === 'search') {
-            return $this->get('/goods/api/v2/goods_search/keyword', [
+            // 搜索路径走配置：默认 ES 索引接口（goods_search_es/keyword），可经 AI_GUIDE_GOODS_SEARCH_PATH 回退
+            $searchPath = '/goods/api/v2/' . config('ai_guide.goods_search_path', 'goods_search_es/keyword');
+            return $this->get($searchPath, [
                 'keyword' => trim($keyword),
                 'page' => $page,
                 'limit' => $limit,

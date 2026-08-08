@@ -11,6 +11,7 @@ export type PublicShortcut = {
 
 export type PublicConfig = {
   welcome: { title: string; copy: string }
+  customer_service_url?: string
   thinking_enabled: boolean
   quick_questions: string[]
   quick_questions_display_count: number

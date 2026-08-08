@@ -39,6 +39,8 @@ import BusinessPanel from './components/BusinessPanel.vue'
 import RecommendationGuide from './components/RecommendationGuide.vue'
 import CouponCards from './components/CouponCards.vue'
 import ProductHistory from './components/ProductHistory.vue'
+import ProductRankingPanel from './components/ProductRankingPanel.vue'
+import WebviewPanel from './components/WebviewPanel.vue'
 import logoUrl from './assets/logo.png'
 import aiGuideIpUrl from './assets/ai-guide-ip.webp'
 import type { AttachedProduct, ChatMessage, ChatResponse, CompareAnalysis, ComparePair, HistorySession, Product } from './types/chat'
@@ -47,7 +49,9 @@ import { buildMessageSegments } from './utils/messageSegments'
 
 const SESSION_KEY = 'ai-guide-session-id'
 const CLIENT_KEY = 'ai-guide-client-id'
-const PRODUCT_RANKING_URL = import.meta.env.VITE_PRODUCT_RANKING_URL ?? ''
+const CUSTOMER_SERVICE_URL = import.meta.env.VITE_CUSTOMER_SERVICE_URL ?? ''
+// 人工客服链接：后台配置优先（/ai/v1/config 的 customer_service_url），未配置时回退环境变量
+const customerServiceUrl = ref(CUSTOMER_SERVICE_URL)
 
 function createClientId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -100,7 +104,7 @@ const guideTags=ref(['商务办公','旅行拍摄','日常通勤','游戏娱乐'
 type ShortcutView = PublicShortcut & { iconComponent: typeof Sparkles }
 const iconMap: Record<string, typeof Sparkles> = { BarChart3, PackageSearch, CircleHelp, Headphones, ShoppingBag, Heart, Sparkles, Star, Search, TicketPercent, Calculator }
 const defaultShortcuts: ShortcutView[] = [
-  { id: 1, name: '商品榜单', icon: 'BarChart3', iconComponent: BarChart3, action_type: 'url', action_value: PRODUCT_RANKING_URL, sort: 1 },
+  { id: 1, name: '商品榜单', icon: 'BarChart3', iconComponent: BarChart3, action_type: 'panel', action_value: 'product-ranking', sort: 1 },
   { id: 2, name: '商品推荐', icon: 'PackageSearch', iconComponent: PackageSearch, action_type: 'panel', action_value: 'select', sort: 2 },
   { id: 3, name: '商品对比', icon: 'CircleHelp', iconComponent: CircleHelp, action_type: 'panel', action_value: 'compare', sort: 3 },
   { id: 4, name: '商品咨询', icon: 'Search', iconComponent: Search, action_type: 'panel', action_value: 'consult', sort: 4 },
@@ -145,6 +149,7 @@ const productHistory = ref<Product[]>([])
 const productHistoryLoading = ref(false)
 const productActionProduct = ref<Product | null>(null)
 const evaluationOpen = ref(false)
+const customerServiceOpen = ref(false)
 const evaluationDone = ref(false)
 let evalDoneTimer: number | undefined
 const feedbackTimers = new Map<string, number>()
@@ -156,6 +161,9 @@ const historyLoading = ref(false)
 const historyError = ref('')
 const historySessions = ref<HistorySession[]>([])
 const businessPanel = ref<'compare' | 'select' | 'orders' | 'consult' | 'rent' | null>(null)
+const productRankingOpen = ref(false)
+const webviewUrl = ref('')
+const webviewTitle = ref('')
 const attachedProducts = ref<AttachedProduct[]>([])
 const recommendationActive = ref(false)
 
@@ -224,6 +232,7 @@ onMounted(async () => {
     const config = await getPublicConfig()
     welcomeTitle.value = config.welcome.title
     welcomeCopy.value = config.welcome.copy
+    if (config.customer_service_url) customerServiceUrl.value = config.customer_service_url
     if(config.quick_questions?.length)quickQuestions.value=config.quick_questions.slice(0,9)
     guideSectionEnabled.value=config.guide_section_enabled!==false
     guideSectionTitle.value=config.guide_section_title||'AI 帮你选'
@@ -348,7 +357,7 @@ function createStreamRenderer(append: (chunk: string) => void) {
 async function submit(
   question = input.value,
   compare?: ComparePair,
-  options?: { promptName?: string; interactionType?: 'recommendation' | 'consult'; recommendationGuide?: boolean },
+  options?: { promptName?: string; interactionType?: 'recommendation' | 'consult'; recommendationGuide?: boolean; silentAttached?: boolean },
 ) {
   const content = question.trim()
   if (!content || isSending.value) return
@@ -356,7 +365,8 @@ async function submit(
   const compareAttached = compare ? [compare.a, compare.b].map(businessProductToAttached) : []
   attachedProducts.value = []
   // 商品咨询：携带商品列表；商品对比：用选中的两件商品作为卡片种子，让 [[PRODUCT:]] 标记能在回复里渲染
-  const seedProducts: Product[] | undefined = attached.length
+  // silentAttached：猜你喜欢等场景下只把商品作为上下文发给 AI，不在用户消息中渲染商品卡片
+  const seedProducts: Product[] | undefined = (attached.length && !options?.silentAttached)
     ? attached
     : compare
       ? [compare.a, compare.b].map(businessProductToProduct)
@@ -638,8 +648,13 @@ async function removeSession(id: string) {
 }
 
 function handleShortcut(shortcut: ShortcutView) {
+  if (shortcut.action_value === 'product-ranking') {
+    productRankingOpen.value = true
+    return
+  }
   if (shortcut.action_type === 'url' && shortcut.action_value) {
-    window.location.href = shortcut.action_value
+    webviewUrl.value = shortcut.action_value
+    webviewTitle.value = shortcut.name
     return
   }
   if (shortcut.action_value === 'select') {
@@ -664,6 +679,28 @@ function handleShortcut(shortcut: ShortcutView) {
     return
   }
   if(shortcut.action_type==='panel'&&shortcut.action_value==='feedback'){openEvaluation();return}
+  if (shortcut.action_value === '猜你喜欢') {
+    if (isSending.value) return
+    void (async () => {
+      try {
+        const history = await getProductHistory(clientId.value)
+        if (history.length >= 1) {
+          const shuffled = [...history].sort(() => Math.random() - 0.5).slice(0, 3)
+          attachedProducts.value = shuffled.map(productToAttached)
+          void submit('根据我浏览过的这几款商品，帮我推荐我可能喜欢的商品', undefined, { promptName: '猜你喜欢', interactionType: 'consult', silentAttached: true })
+        } else {
+          void submit('猜你喜欢')
+        }
+      } catch {
+        void submit('猜你喜欢')
+      }
+    })()
+    return
+  }
+  if (shortcut.action_value === '联系客服') {
+    customerServiceOpen.value = true
+    return
+  }
   if (shortcut.action_type === 'chat') void submit(shortcut.action_value || shortcut.name)
 }
 
@@ -780,6 +817,12 @@ function openProduct(product: Product) {
 
 // 商品记录点击：弹出操作选择（商品咨询 / 租金试算）
 function openProductAction(product: Product) {
+  productActionProduct.value = product
+}
+
+// 商品榜单点击：关闭榜单弹窗，弹出操作选择（商品咨询 / 租金试算）
+function openRankingProduct(product: Product) {
+  productRankingOpen.value = false
   productActionProduct.value = product
 }
 
@@ -1302,6 +1345,23 @@ function toggleReasoning(message: ChatMessage) {
         </section>
       </div>
     </Transition>
+    <Transition name="product-action">
+      <div v-if="customerServiceOpen" class="modal-layer" @click.self="customerServiceOpen = false">
+        <section class="customer-service-modal">
+          <header>
+            <h2>联系客服</h2>
+            <button class="icon-button" type="button" title="关闭" @click="customerServiceOpen = false"><X :size="21"/></button>
+          </header>
+          <div class="customer-service-body">
+            <p>您好！我是机汤 AI 智能客服，7×24 小时在线，可以为您解答 <b>商品咨询</b>、<b>租金试算</b>、<b>优惠活动</b>、<b>订单问题</b> 等。</p>
+            <p v-if="customerServiceUrl">如需人工服务，请<a :href="customerServiceUrl" target="_blank" rel="noopener">点击这里联系在线客服</a>。</p>
+            <p v-else>如需人工服务，人工客服功能即将上线，敬请期待。</p>
+            <p class="customer-service-hint">您也可以直接在对话框中描述您的问题，我来为您解答。</p>
+          </div>
+          <button class="customer-service-submit" type="button" @click="customerServiceOpen = false; submit('联系客服')">继续与 AI 对话</button>
+        </section>
+      </div>
+    </Transition>
     <BusinessPanel
       v-if="businessPanel"
       :mode="businessPanel"
@@ -1311,5 +1371,21 @@ function toggleReasoning(message: ChatMessage) {
       @consult="consultFromBusinessPanel"
       @rent="rentFromBusinessPanel"
     />
+    <Transition name="ranking">
+      <ProductRankingPanel
+        v-if="productRankingOpen"
+        :client-id="clientId"
+        @close="productRankingOpen = false"
+        @open="openRankingProduct"
+      />
+    </Transition>
+    <Transition name="webview">
+      <WebviewPanel
+        v-if="webviewUrl"
+        :url="webviewUrl"
+        :title="webviewTitle"
+        @close="webviewUrl = ''"
+      />
+    </Transition>
   </main>
 </template>

@@ -1,0 +1,1594 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>全新手机特惠 · 机汤AI</title>
+  <style>
+    *,*::before,*::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --primary: #1677ff; --primary-dark: #0e63d6;
+      --bg: #f5f7fa; --card: #fff;
+      --text: #15243b; --text-sub: #525f70; --text-mut: #8a94a3;
+      --border: #edf0f4; --price: #e34f46; --tag-bg: #edf5ff;
+      --radius: 10px; --radius-lg: 14px;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      max-width: 600px; margin: 0 auto; min-height: 100vh; padding-bottom: env(safe-area-inset-bottom);
+    }
+    a { color: inherit; text-decoration: none; }
+
+    /* ============ Carousel ============ */
+    .carousel { position: relative; width: 100%; aspect-ratio: 2.7/1; overflow: hidden; background: #eef3f8; }
+    .carousel-track { display: flex; width: 100%; height: 100%; transition: transform .4s cubic-bezier(.25,.1,.25,1); will-change: transform; }
+    .carousel-slide { flex: 0 0 100%; width: 100%; height: 100%; position: relative; }
+    .carousel-slide img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+    .carousel-dots { position: absolute; bottom: 8px; right: 12px; display: flex; gap: 5px; z-index: 2; }
+    .carousel-dots i { width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,.5); cursor: pointer; transition: all .3s; }
+    .carousel-dots i.active { width: 16px; border-radius: 4px; background: #fff; }
+
+    /* ============ Carousel overlay ============ */
+    .carousel-overlay {
+      position: absolute; left: 0; right: 0; bottom: 0; z-index: 1;
+      padding: 26px 16px 14px; pointer-events: none;
+      background: linear-gradient(to top, rgba(0,0,0,.62) 0%, transparent 100%);
+    }
+    .carousel-overlay h1 {
+      color: #fff; font-size: 19px; font-weight: 750; letter-spacing: .5px;
+      text-shadow: 0 1px 8px rgba(0,0,0,.5);
+    }
+    .carousel-overlay p {
+      color: rgba(255,255,255,.92); font-size: 12px; margin-top: 4px;
+      text-shadow: 0 1px 4px rgba(0,0,0,.4);
+    }
+
+    /* ============ Sticky scene tabs ============ */
+    .scene-tabs {
+      position: sticky; top: 0; z-index: 10;
+      display: flex; overflow-x: auto;
+      -webkit-overflow-scrolling: touch; scrollbar-width: none;
+      background: #fff; box-shadow: 0 1px 6px rgba(15,22,31,.06);
+    }
+    .scene-tabs::-webkit-scrollbar { display: none; }
+    .scene-tab {
+      flex: 0 0 auto; padding: 11px 14px; font-size: 13px; font-weight: 600;
+      color: var(--text-sub); border: 0; background: transparent;
+      cursor: pointer; position: relative; white-space: nowrap;
+      transition: color .2s;
+    }
+    .scene-tab.active { color: var(--primary); }
+    .scene-tab.active::after {
+      content: ''; position: absolute; bottom: 0; left: 50%;
+      transform: translateX(-50%); width: 22px; height: 3px;
+      border-radius: 2px; background: var(--primary);
+    }
+    .scene-section { scroll-margin-top: 44px; }
+
+    /* ============ Section ============ */
+    .section { padding: 0 12px; margin-top: 20px; }
+    .section-header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+    .scene-icon { font-size: 22px; flex-shrink: 0; line-height: 1; }
+    .section-header h2 { font-size: 16px; font-weight: 750; }
+    .section-header p { font-size: 11px; color: var(--text-mut); margin-top: 1px; }
+    .section-header .more { margin-left: auto; font-size: 11px; color: var(--primary); font-weight: 600; }
+
+    /* ============ Hot products — horizontal scroll ============ */
+    .product-scroll {
+      display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px;
+      -webkit-overflow-scrolling: touch; scrollbar-width: none;
+    }
+    .product-scroll::-webkit-scrollbar { display: none; }
+    .product-scroll .product-card { flex: 0 0 140px; width: 140px; }
+
+    /* ============ Product card ============ */
+    .product-card {
+      background: var(--card); border-radius: var(--radius); overflow: hidden;
+      display: flex; flex-direction: column;
+      box-shadow: 0 1px 6px rgba(15,22,31,.05);
+      transition: transform .15s ease, box-shadow .15s ease;
+      animation: cardIn .35s ease backwards;
+    }
+    .product-card:active { transform: scale(.97); box-shadow: 0 4px 14px rgba(15,22,31,.1); }
+    .product-card-img-wrap { width: 100%; aspect-ratio: 1; background: #f5f7fa; position: relative; overflow: hidden; }
+    .product-card-img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .product-card-img-placeholder { width: 100%; height: 100%; display: grid; place-items: center; color: #c6ced8; font-size: 28px; }
+    .product-card-badge {
+      position: absolute; top: 6px; left: 6px;
+      font-size: 9px; font-weight: 700; color: #fff;
+      background: linear-gradient(135deg, #ff6b35, #ff4500);
+      padding: 2px 6px; border-radius: 4px; line-height: 1.3;
+    }
+    .product-card-body { padding: 8px 10px 10px; flex: 1; display: flex; flex-direction: column; }
+    .product-card-title {
+      font-size: 13px; font-weight: 600; line-height: 1.4; color: var(--text);
+      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+      overflow: hidden; min-height: 36px;
+    }
+    .product-card-tags { display: flex; gap: 3px; flex-wrap: wrap; margin: 5px 0; }
+    .product-card-tag { font-size: 9px; color: var(--primary); background: var(--tag-bg); padding: 1px 5px; border-radius: 3px; white-space: nowrap; }
+    .product-card-price { display: flex; align-items: baseline; gap: 4px; margin-top: auto; }
+    .product-card-price .price { font-size: 17px; font-weight: 750; color: var(--price); }
+    .product-card-price .price small { font-size: 10px; font-weight: 600; }
+    .product-card-price .price-original { font-size: 10px; color: var(--text-mut); text-decoration: line-through; }
+
+    /* ============ Skeleton ============ */
+    .skeleton-card { background: var(--card); border-radius: var(--radius); overflow: hidden; }
+    .skeleton-img { width: 100%; aspect-ratio: 1; }
+    .skeleton-line { height: 12px; border-radius: 4px; margin: 8px 10px; }
+    .shimmer {
+      background: linear-gradient(90deg, #eef0f4 25%, #f5f7fa 50%, #eef0f4 75%);
+      background-size: 200% 100%; animation: shimmer 1.5s infinite;
+    }
+    @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+
+    /* ============ Animation ============ */
+    @keyframes cardIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+
+    /* ============ Error / empty ============ */
+    .state-box { text-align: center; padding: 40px 20px; color: var(--text-mut); font-size: 14px; }
+    .state-box .spinner { width: 32px; height: 32px; border: 3px solid #dfe5eb; border-top-color: var(--primary); border-radius: 50%; animation: spin .7s linear infinite; margin: 0 auto 12px; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ============ Footer ============ */
+    .footer { text-align: center; padding: 30px 20px 10px; color: var(--text-mut); font-size: 11px; }
+    .footer a { color: var(--primary); font-weight: 600; }
+  </style>
+</head>
+<body>
+
+  <!-- ============ Carousel with title overlay ============ -->
+  <section class="carousel" id="carousel">
+    <div class="carousel-track" id="carousel-track">
+      <div class="carousel-slide"><img src="/banners/phone-rental.jpg" alt="手机租赁特惠"></div>
+      <div class="carousel-slide"><img src="/banners/camera-rental.jpg" alt="相机租赁特惠"></div>
+      <div class="carousel-slide"><img src="/banners/laptop-rental.jpg" alt="电脑租赁特惠"></div>
+    </div>
+    <div class="carousel-overlay">
+      <h1>全新手机 · 6大场景特惠</h1>
+      <p>精选好物 · 信用免押 · 顺丰包邮</p>
+    </div>
+    <div class="carousel-dots" id="carousel-dots"></div>
+  </section>
+
+  <!-- ============ Sticky scene tabs ============ -->
+  <nav class="scene-tabs" id="scene-tabs"></nav>
+
+  <!-- ============ Hot products ============ -->
+  <section class="section scene-section" id="section-hot">
+    <div class="section-header">
+      <h2>🔥 热门商品</h2>
+    </div>
+    <div class="product-scroll" id="hot-products"></div>
+  </section>
+
+  <!-- ============ 6 scenario sections (injected by JS) ============ -->
+  <div id="scenes"></div>
+
+  <!-- ============ Footer ============ -->
+  <div class="footer">
+    <p>机汤AI · 精选好物 · <a href="/">返回首页</a></p>
+  </div>
+
+  <script>
+    /* ==========================================================
+     *  Config
+     * ========================================================== */
+    var SCENES = [
+      { icon: '💼', title: '商务办公', subtitle: '高效办公 · 尽显商务风范' },
+      { icon: '📸', title: '旅行拍摄', subtitle: '记录美好 · 随手出大片' },
+      { icon: '🎮', title: '游戏娱乐', subtitle: '极致性能 · 畅玩无压力' },
+      { icon: '📚', title: '学习网课', subtitle: '超值好物 · 学习更轻松' },
+      { icon: '🎥', title: '直播创作', subtitle: '高清直播 · 创作更出彩' },
+      { icon: '🏠', title: '家庭娱乐', subtitle: '全家共享 · 快乐不停歇' },
+    ];
+    /* ====== STATIC PRODUCT DATA (cached from API) ====== */
+    var PRODUCTS_DATA = {
+      "hot": [
+            {
+                  "id": "1652143",
+                  "itemNo": "172550242065160829",
+                  "title": "iPhone 16 Pro",
+                  "image": "https://qiniucdn.jitangcn.com/20240910111444012.png",
+                  "displayPrice": "15.53",
+                  "dayPrice": "15.32",
+                  "tags": [
+                        "信用免押",
+                        "租完即用",
+                        "顺丰包邮"
+                  ],
+                  "conditionBadge": "全新",
+                  "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=172550242065160829"
+            },
+            {
+                  "id": "1663731",
+                  "itemNo": "173079631083243762",
+                  "title": "vivo X200 Pro",
+                  "image": "https://qiniucdn.jitangcn.com/20251114152404022.png",
+                  "displayPrice": "8.86",
+                  "dayPrice": "8.74",
+                  "tags": [
+                        "信用免押",
+                        "租完即用",
+                        "顺丰包邮"
+                  ],
+                  "conditionBadge": "全新",
+                  "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=173079631083243762"
+            },
+            {
+                  "id": "1547404",
+                  "itemNo": "171351276440519574",
+                  "title": "华为 Pura 70 Pro",
+                  "image": "https://qiniucdn.jitangcn.com/20250702115947241.png",
+                  "displayPrice": "4.43",
+                  "dayPrice": "8.74",
+                  "tags": [
+                        "信用免押",
+                        "顺丰包邮"
+                  ],
+                  "conditionBadge": "全新",
+                  "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=171351276440519574"
+            },
+            {
+                  "id": "1652417",
+                  "itemNo": "172553214183214368",
+                  "title": "iPhone 16",
+                  "image": "https://qiniucdn.jitangcn.com/20240910111125830.png",
+                  "displayPrice": "10.40",
+                  "dayPrice": "10.25",
+                  "tags": [
+                        "信用免押",
+                        "租完即用",
+                        "顺丰包邮"
+                  ],
+                  "conditionBadge": "全新",
+                  "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=172553214183214368"
+            },
+            {
+                  "id": "1926530",
+                  "itemNo": "176016265132974803",
+                  "title": "佳能G7X3",
+                  "image": "https://qiniucdn.jitangcn.com/20251011114628991.jpg",
+                  "displayPrice": "16.09",
+                  "dayPrice": "17.29",
+                  "tags": [
+                        "信用免押"
+                  ],
+                  "conditionBadge": "二手",
+                  "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=176016265132974803"
+            },
+            {
+                  "id": "1752724",
+                  "itemNo": "174555333105395768",
+                  "title": "OPPO Find X8s",
+                  "image": "https://qiniucdn.jitangcn.com/20250425115210126.png",
+                  "displayPrice": "7.13",
+                  "dayPrice": "7.03",
+                  "tags": [
+                        "信用免押",
+                        "顺丰包邮"
+                  ],
+                  "conditionBadge": "全新",
+                  "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=174555333105395768"
+            }
+      ],
+      "scenes": [
+            [
+                  {
+                        "id": "1879770",
+                        "itemNo": "175670702931132756",
+                        "title": "iPhone 17 Pro Max",
+                        "image": "https://qiniucdn.jitangcn.com/20250912180659573.png",
+                        "displayPrice": "9.30",
+                        "dayPrice": "18.33",
+                        "tags": [
+                              "信用免押",
+                              "租完即用",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=175670702931132756"
+                  },
+                  {
+                        "id": "1918788",
+                        "itemNo": "175880539412123768",
+                        "title": "荣耀Magic V5",
+                        "image": "https://qiniucdn.jitangcn.com/20250925205920255.png",
+                        "displayPrice": "21.86",
+                        "dayPrice": "21.56",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=175880539412123768"
+                  },
+                  {
+                        "id": "1702785",
+                        "itemNo": "173891852973524610",
+                        "title": "Galaxy S25 Ultra",
+                        "image": "https://qiniucdn.jitangcn.com/20250207163726693.png",
+                        "displayPrice": "14.73",
+                        "dayPrice": "14.53",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=173891852973524610"
+                  },
+                  {
+                        "id": "1952353",
+                        "itemNo": "176423357310931925",
+                        "title": "vivo X300 Pro",
+                        "image": "https://qiniucdn.jitangcn.com/20251127170257818.jpg",
+                        "displayPrice": "10.83",
+                        "dayPrice": "10.68",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=176423357310931925"
+                  },
+                  {
+                        "id": "1952351",
+                        "itemNo": "176423165179535174",
+                        "title": "荣耀Magic8 Pro",
+                        "image": "https://qiniucdn.jitangcn.com/20251127161448161.jpg",
+                        "displayPrice": "11.90",
+                        "dayPrice": "11.73",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=176423165179535174"
+                  },
+                  {
+                        "id": "1649258",
+                        "itemNo": "172484332774901246",
+                        "title": "小米MIX Flip",
+                        "image": "https://qiniucdn.jitangcn.com/20240828190218344.png",
+                        "displayPrice": "8.26",
+                        "dayPrice": "8.15",
+                        "tags": [
+                              "信用免押",
+                              "租完即用",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=172484332774901246"
+                  },
+                  {
+                        "id": "1754703",
+                        "itemNo": "174557800227028674",
+                        "title": "华为 Pura 70 Pro",
+                        "image": "https://qiniucdn.jitangcn.com/20240419154221838.png",
+                        "displayPrice": "5.76",
+                        "dayPrice": "5.68",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "二手",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=174557800227028674"
+                  },
+                  {
+                        "id": "2000997",
+                        "itemNo": "177511807615079640",
+                        "title": "vivo X300 Ultra",
+                        "image": "https://qiniucdn.jitangcn.com/20260402150800024.png",
+                        "displayPrice": "13.56",
+                        "dayPrice": "13.38",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=177511807615079640"
+                  },
+                  {
+                        "id": "1984957",
+                        "itemNo": "177269874136196781",
+                        "title": "小米17 Ultra 徕卡版",
+                        "image": "https://qiniucdn.jitangcn.com/20260305161547067.png",
+                        "displayPrice": "16.50",
+                        "dayPrice": "16.27",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=177269874136196781"
+                  },
+                  {
+                        "id": "1684168",
+                        "itemNo": "173391179809386571",
+                        "title": "vivo S20",
+                        "image": "https://qiniucdn.jitangcn.com/20241219155307975.webp",
+                        "displayPrice": "3.83",
+                        "dayPrice": "3.78",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=173391179809386571"
+                  }
+            ],
+            [
+                  {
+                        "id": "1925972",
+                        "itemNo": "175921874007832570",
+                        "title": "小米17 Pro",
+                        "image": "https://qiniucdn.jitangcn.com/20251127183304854.jpg",
+                        "displayPrice": "10.50",
+                        "dayPrice": "10.35",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=175921874007832570"
+                  },
+                  {
+                        "id": "1705448",
+                        "itemNo": "173977509073014029",
+                        "title": "iPhone 16 Pro Max",
+                        "image": "https://qiniucdn.jitangcn.com/20250808162015745.png",
+                        "displayPrice": "11.33",
+                        "dayPrice": "11.17",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "二手",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=173977509073014029"
+                  },
+                  {
+                        "id": "1672350",
+                        "itemNo": "173207189730165497",
+                        "title": "华为 Mate 70 Pro",
+                        "image": "https://qiniucdn.jitangcn.com/20250702114728879.png",
+                        "displayPrice": "5.93",
+                        "dayPrice": "11.72",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=173207189730165497"
+                  },
+                  {
+                        "id": "1994389",
+                        "itemNo": "177400070017221390",
+                        "title": "iPhone 17 Pro Max",
+                        "image": "https://qiniucdn.jitangcn.com/20260320175327652.png",
+                        "displayPrice": "15.62",
+                        "dayPrice": "15.41",
+                        "tags": [
+                              "信用免押",
+                              "租完即用",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "二手",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=177400070017221390"
+                  },
+                  {
+                        "id": "1547408",
+                        "itemNo": "171351428501416907",
+                        "title": "华为 Pura 70 Ultra",
+                        "image": "https://qiniucdn.jitangcn.com/20250702140604423.png",
+                        "displayPrice": "6.26",
+                        "dayPrice": "12.38",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=171351428501416907"
+                  },
+                  {
+                        "id": "1798584",
+                        "itemNo": "175076941748680912",
+                        "title": "iPad Air 7 2025",
+                        "image": "https://qiniucdn.jitangcn.com/20250916163328043.png",
+                        "displayPrice": "9.30",
+                        "dayPrice": "9.17",
+                        "tags": [
+                              "信用免押",
+                              "租完即用",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=175076941748680912"
+                  },
+                  {
+                        "id": "1772408",
+                        "itemNo": "174728982085153876",
+                        "title": "华为 Mate X6",
+                        "image": "https://qiniucdn.jitangcn.com/20250514181606213.png",
+                        "displayPrice": "10.76",
+                        "dayPrice": "21.22",
+                        "tags": [
+                              "信用免押",
+                              "租完即用",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=174728982085153876"
+                  },
+                  {
+                        "id": "1752719",
+                        "itemNo": "174555288949834576",
+                        "title": "OPPO Find X8s+",
+                        "image": "https://qiniucdn.jitangcn.com/20250425114343381.png",
+                        "displayPrice": "7.20",
+                        "dayPrice": "7.10",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=174555288949834576"
+                  },
+                  {
+                        "id": "1800315",
+                        "itemNo": "175083926706123041",
+                        "title": "MacBook Air M4 2025款",
+                        "image": "https://qiniucdn.jitangcn.com/20250916163450655.png",
+                        "displayPrice": "9.08",
+                        "dayPrice": "17.17",
+                        "tags": [
+                              "信用免押"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=175083926706123041"
+                  },
+                  {
+                        "id": "1926497",
+                        "itemNo": "176008741936392436",
+                        "title": "佳能SX740HS   演唱会神器",
+                        "image": "https://qiniucdn.jitangcn.com/20251010154240138.jpg",
+                        "displayPrice": "8.24",
+                        "dayPrice": "8.86",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "二手",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=176008741936392436"
+                  }
+            ],
+            [
+                  {
+                        "id": "1665678",
+                        "itemNo": "173087991747473426",
+                        "title": "小米15",
+                        "image": "https://qiniucdn.jitangcn.com/20251030115502181.jpg",
+                        "displayPrice": "5.86",
+                        "dayPrice": "5.78",
+                        "tags": [
+                              "信用免押",
+                              "租完即用",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=173087991747473426"
+                  },
+                  {
+                        "id": "1952355",
+                        "itemNo": "176423403110603261",
+                        "title": "vivo X300",
+                        "image": "https://qiniucdn.jitangcn.com/20251127165637072.jpg",
+                        "displayPrice": "8.46",
+                        "dayPrice": "8.35",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=176423403110603261"
+                  },
+                  {
+                        "id": "1928248",
+                        "itemNo": "176051248711764917",
+                        "title": "【95新】 佳能R50 演唱会4K相机",
+                        "image": "https://qiniucdn.jitangcn.com/20251015145837944.jpg",
+                        "displayPrice": "4.62",
+                        "dayPrice": "4.97",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "二手",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=176051248711764917"
+                  },
+                  {
+                        "id": "1684167",
+                        "itemNo": "173391178642163908",
+                        "title": "vivo S20 Pro",
+                        "image": "https://qiniucdn.jitangcn.com/20241219155333759.webp",
+                        "displayPrice": "6.03",
+                        "dayPrice": "5.95",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=173391178642163908"
+                  },
+                  {
+                        "id": "1663983",
+                        "itemNo": "173086203660673912",
+                        "title": "华为 Mate X5",
+                        "image": "https://qiniucdn.jitangcn.com/20241106103006734.png",
+                        "displayPrice": "17.86",
+                        "dayPrice": "17.62",
+                        "tags": [
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=173086203660673912"
+                  },
+                  {
+                        "id": "1880482",
+                        "itemNo": "175670937584189130",
+                        "title": "iPhone 17",
+                        "image": "https://qiniucdn.jitangcn.com/20251127193236249.png",
+                        "displayPrice": "5.80",
+                        "dayPrice": "11.41",
+                        "tags": [
+                              "信用免押",
+                              "租完即用",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=175670937584189130"
+                  },
+                  {
+                        "id": "1752714",
+                        "itemNo": "174555163784027904",
+                        "title": "OPPO Find X8 Ultra",
+                        "image": "https://qiniucdn.jitangcn.com/20250425111832670.png",
+                        "displayPrice": "11.93",
+                        "dayPrice": "11.76",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=174555163784027904"
+                  },
+                  {
+                        "id": "1705453",
+                        "itemNo": "173977564088408947",
+                        "title": "iPhone 16 Pro Max",
+                        "image": "https://qiniucdn.jitangcn.com/20250808171155804.png",
+                        "displayPrice": "8.61",
+                        "dayPrice": "",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "二手",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=173977564088408947"
+                  },
+                  {
+                        "id": "2006968",
+                        "itemNo": "177684748126732845",
+                        "title": "华为畅享 90 Pro Max",
+                        "image": "https://qiniucdn.jitangcn.com/20260422161350849.png",
+                        "displayPrice": "1.83",
+                        "dayPrice": "3.61",
+                        "tags": [
+                              "信用免押",
+                              "租完即用",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=177684748126732845"
+                  },
+                  {
+                        "id": "1980316",
+                        "itemNo": "177027907552197823",
+                        "title": "REDMI Turbo 5 max",
+                        "image": "https://qiniucdn.jitangcn.com/20260205160841761.png",
+                        "displayPrice": "4.26",
+                        "dayPrice": "4.20",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=177027907552197823"
+                  }
+            ],
+            [
+                  {
+                        "id": "1880478",
+                        "itemNo": "175670918520291042",
+                        "title": "iPhone 17 Air",
+                        "image": "https://qiniucdn.jitangcn.com/20251127193044433.png",
+                        "displayPrice": "6.30",
+                        "dayPrice": "12.42",
+                        "tags": [
+                              "信用免押",
+                              "租完即用",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=175670918520291042"
+                  },
+                  {
+                        "id": "2015224",
+                        "itemNo": "177735647842869543",
+                        "title": "OPPO Find X9 Ultra",
+                        "image": "https://qiniucdn.jitangcn.com/20260428115452156.png",
+                        "displayPrice": "16.46",
+                        "dayPrice": "16.24",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=177735647842869543"
+                  },
+                  {
+                        "id": "1797814",
+                        "itemNo": "175023424823724091",
+                        "title": "华为 Pura 80 Pro",
+                        "image": "https://qiniucdn.jitangcn.com/20250814101909428.png",
+                        "displayPrice": "5.43",
+                        "dayPrice": "10.72",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=175023424823724091"
+                  },
+                  {
+                        "id": "1547293",
+                        "itemNo": "170124995830991528",
+                        "title": "iPhone 15 Pro Max",
+                        "image": "https://qiniucdn.jitangcn.com/20250808175923777.png",
+                        "displayPrice": "7.03",
+                        "dayPrice": "",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "二手",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=170124995830991528"
+                  },
+                  {
+                        "id": "1879789",
+                        "itemNo": "175670890781401364",
+                        "title": "iPhone 17 Pro",
+                        "image": "https://qiniucdn.jitangcn.com/20251127192811053.png",
+                        "displayPrice": "8.76",
+                        "dayPrice": "17.26",
+                        "tags": [
+                              "信用免押",
+                              "租完即用",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=175670890781401364"
+                  },
+                  {
+                        "id": "1738654",
+                        "itemNo": "174425551105053147",
+                        "title": "OPPO Pad 3 Pro",
+                        "image": "https://qiniucdn.jitangcn.com/20250410105925544.png",
+                        "displayPrice": "7.11",
+                        "dayPrice": "7.01",
+                        "tags": [
+                              "信用免押",
+                              "租完即用",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=174425551105053147"
+                  },
+                  {
+                        "id": "1547262",
+                        "itemNo": "169805049400890125",
+                        "title": "华为 Mate 60 Pro",
+                        "image": "https://qiniucdn.jitangcn.com/20231023163335870.png",
+                        "displayPrice": "13.43",
+                        "dayPrice": "13.24",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=169805049400890125"
+                  },
+                  {
+                        "id": "1972849",
+                        "itemNo": "176596294151214650",
+                        "title": "vivo iQOO 15",
+                        "image": "https://qiniucdn.jitangcn.com/20251217170237367.jpg",
+                        "displayPrice": "9.60",
+                        "dayPrice": "9.46",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=176596294151214650"
+                  },
+                  {
+                        "id": "1797943",
+                        "itemNo": "175041802683907183",
+                        "title": "iPad 2025款",
+                        "image": "https://qiniucdn.jitangcn.com/20250616173349888.png",
+                        "displayPrice": "7.36",
+                        "dayPrice": "7.26",
+                        "tags": [
+                              "信用免押",
+                              "租完即用",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=175041802683907183"
+                  },
+                  {
+                        "id": "1927615",
+                        "itemNo": "176017958253998402",
+                        "title": "三星W26",
+                        "image": "https://qiniucdn.jitangcn.com/20251015100833945.png",
+                        "displayPrice": "35.43",
+                        "dayPrice": "34.94",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=176017958253998402"
+                  }
+            ],
+            [
+                  {
+                        "id": "1547260",
+                        "itemNo": "169804931586752361",
+                        "title": "华为 Mate 60",
+                        "image": "https://qiniucdn.jitangcn.com/20231023161621814.png",
+                        "displayPrice": "11.90",
+                        "dayPrice": "11.73",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=169804931586752361"
+                  },
+                  {
+                        "id": "1738652",
+                        "itemNo": "174425256556229087",
+                        "title": "华为 Mate 70 Pro 优享版",
+                        "image": "https://qiniucdn.jitangcn.com/20250408184117466.png",
+                        "displayPrice": "5.40",
+                        "dayPrice": "10.66",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=174425256556229087"
+                  },
+                  {
+                        "id": "2015258",
+                        "itemNo": "177737147040635179",
+                        "title": "【99新】大疆pocket 4 云台相机",
+                        "image": "https://qiniucdn.jitangcn.com/20260714153115674.jpg",
+                        "displayPrice": "3.42",
+                        "dayPrice": "",
+                        "tags": [
+                              "租完即用",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "二手",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=177737147040635179"
+                  },
+                  {
+                        "id": "1880898",
+                        "itemNo": "175679495598536940",
+                        "title": "vivo X Fold5",
+                        "image": "https://qiniucdn.jitangcn.com/20250902143233837.png",
+                        "displayPrice": "14.56",
+                        "dayPrice": "14.36",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=175679495598536940"
+                  },
+                  {
+                        "id": "2068181",
+                        "itemNo": "177821060785931974",
+                        "title": "华为 Pura 90 Pro Max",
+                        "image": "https://qiniucdn.jitangcn.com/20260508102710826.png",
+                        "displayPrice": "6.73",
+                        "dayPrice": "13.27",
+                        "tags": [
+                              "信用免押",
+                              "租完即用",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=177821060785931974"
+                  },
+                  {
+                        "id": "1547683",
+                        "itemNo": "171679458131716734",
+                        "title": "iPad Pro 2024款",
+                        "image": "https://qiniucdn.jitangcn.com/20250916163104165.png",
+                        "displayPrice": "21.20",
+                        "dayPrice": "20.90",
+                        "tags": [
+                              "信用免押",
+                              "租完即用",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=171679458131716734"
+                  },
+                  {
+                        "id": "1547264",
+                        "itemNo": "169805149160958023",
+                        "title": "华为 Mate 60 Pro+",
+                        "image": "https://qiniucdn.jitangcn.com/20231023165239213.png",
+                        "displayPrice": "14.73",
+                        "dayPrice": "14.53",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=169805149160958023"
+                  },
+                  {
+                        "id": "1830213",
+                        "itemNo": "175249146001701697",
+                        "title": "Galaxy Z Fold7",
+                        "image": "https://qiniucdn.jitangcn.com/20250714190112750.png",
+                        "displayPrice": "23.70",
+                        "dayPrice": "23.37",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=175249146001701697"
+                  },
+                  {
+                        "id": "1547402",
+                        "itemNo": "171351220510293074",
+                        "title": "华为 Pura 70",
+                        "image": "https://qiniucdn.jitangcn.com/20250702141639406.png",
+                        "displayPrice": "4.36",
+                        "dayPrice": "8.58",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=171351220510293074"
+                  },
+                  {
+                        "id": "1719761",
+                        "itemNo": "174245286073573901",
+                        "title": "HUAWEI 华为 WATCH GT 5 华为手表",
+                        "image": "https://qiniucdn.jitangcn.com/20250320144637752.png",
+                        "displayPrice": "3.30",
+                        "dayPrice": "3.25",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=174245286073573901"
+                  }
+            ],
+            [
+                  {
+                        "id": "1925974",
+                        "itemNo": "175921918612368920",
+                        "title": "小米17",
+                        "image": "https://qiniucdn.jitangcn.com/20251127182828966.jpg",
+                        "displayPrice": "9.33",
+                        "dayPrice": "9.20",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=175921918612368920"
+                  },
+                  {
+                        "id": "2000999",
+                        "itemNo": "177511910867271295",
+                        "title": "vivo X300s",
+                        "image": "https://qiniucdn.jitangcn.com/20260402154953728.png",
+                        "displayPrice": "9.70",
+                        "dayPrice": "9.56",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=177511910867271295"
+                  },
+                  {
+                        "id": "1984951",
+                        "itemNo": "177269785705854289",
+                        "title": "小米17 Ultra",
+                        "image": "https://qiniucdn.jitangcn.com/20260305160022024.png",
+                        "displayPrice": "13.46",
+                        "dayPrice": "13.28",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=177269785705854289"
+                  },
+                  {
+                        "id": "1981834",
+                        "itemNo": "177209461746373694",
+                        "title": "Galaxy S26 Ultra",
+                        "image": "https://qiniucdn.jitangcn.com/20260226162749019.png",
+                        "displayPrice": "18.50",
+                        "dayPrice": "18.24",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=177209461746373694"
+                  },
+                  {
+                        "id": "2015230",
+                        "itemNo": "177735762694951037",
+                        "title": "OPPO Find X9s Pro",
+                        "image": "https://qiniucdn.jitangcn.com/20260428142434074.png",
+                        "displayPrice": "11.63",
+                        "dayPrice": "11.47",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=177735762694951037"
+                  },
+                  {
+                        "id": "2008090",
+                        "itemNo": "177685386423470491",
+                        "title": "华为 Mate X7",
+                        "image": "https://qiniucdn.jitangcn.com/20260422181735089.png",
+                        "displayPrice": "13.76",
+                        "dayPrice": "27.13",
+                        "tags": [
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=177685386423470491"
+                  },
+                  {
+                        "id": "1672396",
+                        "itemNo": "173209969291857418",
+                        "title": "华为 Mate 70",
+                        "image": "https://qiniucdn.jitangcn.com/20250702115501759.png",
+                        "displayPrice": "5.46",
+                        "dayPrice": "10.78",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=173209969291857418"
+                  },
+                  {
+                        "id": "1547685",
+                        "itemNo": "171679627862096278",
+                        "title": "iPad Air 6 2024款",
+                        "image": "https://qiniucdn.jitangcn.com/20240527154627704.png",
+                        "displayPrice": "8.43",
+                        "dayPrice": "8.31",
+                        "tags": [
+                              "信用免押",
+                              "租完即用",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=171679627862096278"
+                  },
+                  {
+                        "id": "1652130",
+                        "itemNo": "172544822682017608",
+                        "title": "iPhone 16 Pro Max",
+                        "image": "https://qiniucdn.jitangcn.com/20240910111935221.png",
+                        "displayPrice": "19.10",
+                        "dayPrice": "18.83",
+                        "tags": [
+                              "信用免押",
+                              "租完即用",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=172544822682017608"
+                  },
+                  {
+                        "id": "1716537",
+                        "itemNo": "174177622513426138",
+                        "title": "小米15 Ultra",
+                        "image": "https://qiniucdn.jitangcn.com/20250312183646884.png",
+                        "displayPrice": "8.86",
+                        "dayPrice": "8.74",
+                        "tags": [
+                              "信用免押",
+                              "顺丰包邮"
+                        ],
+                        "conditionBadge": "全新",
+                        "detailUrl": "https://h5.jitangcn.com/h5/goods/detail?item_no=174177622513426138"
+                  }
+            ]
+      ]
+};
+    var DETAIL_URL_BASE = 'https://h5.jitangcn.com/h5/goods/detail?item_no=';
+    var HOT_COUNT = 6;
+    var PER_SCENE = 10;
+
+    /* ==========================================================
+     *  Utils
+     * ========================================================== */
+    function escapeHtml(s) {
+      if (!s) return '';
+      return String(s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+    function shuffle(arr) {
+      var a = arr.slice();
+      for (var i = a.length - 1; i > 0; i--) {
+        var j = Math.floor(Math.random() * (i + 1));
+        var tmp = a[i]; a[i] = a[j]; a[j] = tmp;
+      }
+      return a;
+    }
+    function text(v) { return v == null ? '' : String(v); }
+
+    /* ==========================================================
+     *  Product parsing
+     * ========================================================== */
+    function parseProduct(raw) {
+      var price = raw.price_info || {};
+      var salePrice = text(price.sale_price);
+      var dayPrice = text(price.day_price);
+      var displayPrice = (salePrice && salePrice !== '0') ? salePrice : (dayPrice || '0');
+      var hasDiscount = dayPrice && salePrice && salePrice !== '0' && dayPrice !== salePrice;
+
+      var labels = raw.goods_label || [];
+      var tags = [];
+      if (Array.isArray(labels)) {
+        labels.forEach(function (l) {
+          var name = (typeof l === 'object' && l) ? text(l.name || l.label) : text(l);
+          if (name) tags.push(name);
+        });
+      }
+      tags = tags.slice(0, 3);
+
+      var isNew = text(raw.brand_new_state) === '1';
+      var conditionBadge = isNew ? '全新' : (text(raw.brand_new_state) === '0' ? '二手' : '');
+
+      return {
+        id: text(raw.id),
+        itemNo: text(raw.item_no),
+        title: text(raw.title) || '未知商品',
+        image: text(raw.main_pic),
+        displayPrice: displayPrice,
+        dayPrice: hasDiscount ? dayPrice : '',
+        tags: tags,
+        conditionBadge: conditionBadge,
+        detailUrl: raw.item_no ? DETAIL_URL_BASE + raw.item_no : '',
+      };
+    }
+
+    /* ==========================================================
+     *  Product card HTML
+     * ========================================================== */
+    function cardHtml(p, index) {
+      var delay = Math.min(index * 0.04, 0.4);
+      // 图片懒加载：data-src 由 IntersectionObserver 在进入视口附近时才加载，首屏只请求可见图片
+      var imgHtml = p.image
+        ? '<img class="product-card-img" data-src="' + escapeHtml(p.image) + '" alt="' + escapeHtml(p.title) + '" onerror="this.style.display=\'none\';this.parentElement.querySelector(\'.product-card-img-placeholder\').style.display=\'grid\'">'
+        : '';
+      var placeholder = '<div class="product-card-img-placeholder" style="' + (p.image ? 'display:none' : '') + '">📱</div>';
+      var badge = p.conditionBadge ? '<span class="product-card-badge">' + escapeHtml(p.conditionBadge) + '</span>' : '';
+      var tagsHtml = p.tags.length
+        ? '<div class="product-card-tags">' + p.tags.map(function (t) {
+            return '<span class="product-card-tag">' + escapeHtml(t) + '</span>';
+          }).join('') + '</div>'
+        : '';
+      var originalPrice = p.dayPrice
+        ? '<span class="price-original">¥' + escapeHtml(p.dayPrice) + '</span>'
+        : '';
+      var priceHtml = p.displayPrice && p.displayPrice !== '0'
+        ? '<div class="product-card-price"><span class="price">¥' + escapeHtml(p.displayPrice) + '<small>/天</small></span>' + originalPrice + '</div>'
+        : '<div class="product-card-price"><span class="price" style="font-size:12px;color:var(--text-mut)">详询客服</span></div>';
+
+      var inner =
+        '<div class="product-card-img-wrap">' + imgHtml + placeholder + badge + '</div>' +
+        '<div class="product-card-body">' +
+          '<div class="product-card-title">' + escapeHtml(p.title) + '</div>' +
+          tagsHtml +
+          priceHtml +
+        '</div>';
+
+      if (p.detailUrl) {
+        return '<a class="product-card" href="' + escapeHtml(p.detailUrl) + '" target="_blank" rel="noopener" style="animation-delay:' + delay + 's">' + inner + '</a>';
+      }
+      return '<div class="product-card" style="animation-delay:' + delay + 's">' + inner + '</div>';
+    }
+
+    /* ==========================================================
+     *  Skeleton HTML
+     * ========================================================== */
+    function skeletonCardHtml() {
+      return '<div class="skeleton-card">' +
+        '<div class="skeleton-img shimmer"></div>' +
+        '<div class="skeleton-line shimmer" style="width:70%"></div>' +
+        '<div class="skeleton-line shimmer" style="width:40%;margin-bottom:10px"></div>' +
+      '</div>';
+    }
+    function renderSkeletons(container, count, isScroll) {
+      var html = '';
+      for (var i = 0; i < count; i++) html += skeletonCardHtml();
+      container.innerHTML = html;
+    }
+
+    /* ==========================================================
+     *  Fetch products
+     * ========================================================== */
+    function fetchAllProducts() {
+      return Promise.all(PAGES.map(function (page) {
+        return fetch(API_BASE + '&page=' + page + '&limit=' + PAGE_LIMIT)
+          .then(function (res) {
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return res.json();
+          })
+          .then(function (data) {
+            var items = data && data.data;
+            return Array.isArray(items) ? items : [];
+          })
+          .catch(function () { return []; });
+      })).then(function (results) {
+        var all = [];
+        results.forEach(function (items) { all = all.concat(items); });
+        return all;
+      });
+    }
+
+    /* ==========================================================
+     *  Lazy image loading (IntersectionObserver)
+     * ========================================================== */
+    var imgObserver = ('IntersectionObserver' in window)
+      ? new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (!entry.isIntersecting) return;
+            var img = entry.target;
+            if (img && img.getAttribute('data-src')) {
+              img.src = img.getAttribute('data-src');
+              img.removeAttribute('data-src');
+            }
+            imgObserver.unobserve(img);
+          });
+        }, { rootMargin: '300px 0px' })
+      : null;
+
+    function observeLazyImages(container) {
+      var imgs = container.querySelectorAll('img[data-src]');
+      imgs.forEach(function (img) {
+        if (imgObserver) imgObserver.observe(img);
+        else { img.src = img.getAttribute('data-src'); img.removeAttribute('data-src'); }
+      });
+    }
+
+    /* ==========================================================
+     *  Render one scene on demand (lazy section rendering)
+     * ========================================================== */
+    function renderSceneProducts(idx) {
+      var container = document.getElementById('scene-' + idx);
+      if (!container || container.getAttribute('data-rendered')) return;
+      container.setAttribute('data-rendered', '1');
+      var slice = PRODUCTS_DATA.scenes[idx] || [];
+      if (slice.length === 0) {
+        container.innerHTML = '<div class="state-box" style="flex:1;min-width:200px">暂无商品</div>';
+        return;
+      }
+      container.innerHTML = slice.map(function (p, i) { return cardHtml(p, i); }).join('');
+      observeLazyImages(container);
+    }
+
+    var sceneObserver = ('IntersectionObserver' in window)
+      ? new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (!entry.isIntersecting) return;
+            var section = entry.target;
+            var idx = Number(section.getAttribute('data-scene'));
+            renderSceneProducts(idx);
+            sceneObserver.unobserve(section);
+          });
+        }, { rootMargin: '500px 0px' })
+      : null;
+
+    /* ==========================================================
+     *  Render scenes
+     * ========================================================== */
+    function renderScenes(products) {
+      var scenesContainer = document.getElementById('scenes');
+
+      SCENES.forEach(function (scene, idx) {
+        var section = document.createElement('section');
+        section.className = 'section scene-section';
+        section.id = 'scene-section-' + idx;
+        section.innerHTML =
+          '<div class="section-header">' +
+            '<span class="scene-icon">' + scene.icon + '</span>' +
+            '<div><h2>' + scene.title + '</h2><p>' + scene.subtitle + '</p></div>' +
+          '</div>' +
+          '<div class="product-scroll" id="scene-' + idx + '"></div>';
+        scenesContainer.appendChild(section);
+      });
+
+      /* distribute products */
+      var shuffled = shuffle(products);
+      var hot = shuffled.slice(0, HOT_COUNT);
+      var remaining = shuffled.slice(HOT_COUNT);
+
+      /* hot products */
+      var hotContainer = document.getElementById('hot-products');
+      hotContainer.innerHTML = hot.map(function (p, i) { return cardHtml(p, i); }).join('');
+
+      /* scene products */
+      SCENES.forEach(function (scene, idx) {
+        var slice = remaining.slice(idx * PER_SCENE, (idx + 1) * PER_SCENE);
+        var container = document.getElementById('scene-' + idx);
+        if (slice.length === 0) {
+          container.innerHTML = '<div class="state-box" style="flex:1;min-width:200px">暂无商品</div>';
+          return;
+        }
+        container.innerHTML = slice.map(function (p, i) { return cardHtml(p, i); }).join('');
+      });
+
+      /* tab click → smooth scroll to section */
+      document.querySelectorAll('.scene-tab').forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          var targetId = this.getAttribute('data-target');
+          var target = document.getElementById(targetId);
+          if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          document.querySelectorAll('.scene-tab').forEach(function (t) { t.classList.remove('active'); });
+          this.classList.add('active');
+        });
+      });
+
+      /* scroll spy → highlight active tab based on real scroll position */
+      function updateActiveTab() {
+        var tabHeight = 46;
+        var sections = document.querySelectorAll('.scene-section');
+        var activeId = null;
+        sections.forEach(function (s) {
+          if (s.getBoundingClientRect().top - tabHeight <= 10) activeId = s.id;
+        });
+        if (!activeId && sections.length > 0) activeId = sections[0].id;
+        if (!activeId) return;
+        document.querySelectorAll('.scene-tab').forEach(function (tab) {
+          tab.classList.toggle('active', tab.getAttribute('data-target') === activeId);
+        });
+        var activeTab = document.querySelector('.scene-tab.active');
+        if (activeTab) {
+          var tr = activeTab.getBoundingClientRect();
+          var cr = document.getElementById('scene-tabs').getBoundingClientRect();
+          if (tr.left < cr.left || tr.right > cr.right) {
+            activeTab.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+          }
+        }
+      }
+      var ticking = false;
+      window.addEventListener('scroll', function () {
+        if (!ticking) {
+          requestAnimationFrame(function () { updateActiveTab(); ticking = false; });
+          ticking = true;
+        }
+      }, { passive: true });
+      updateActiveTab();
+    }
+
+    function renderError(msg) {
+      document.getElementById('hot-products').innerHTML =
+        '<div class="state-box" style="flex:1">' + escapeHtml(msg || '加载失败，请稍后刷新重试') + '</div>';
+    }
+
+    /* ==========================================================
+     *  Carousel
+     * ========================================================== */
+    var carouselIndex = 0;
+    var carouselTimer = null;
+    var CAROUSEL_INTERVAL = 3500;
+
+    function initCarousel() {
+      var track = document.getElementById('carousel-track');
+      var dotsContainer = document.getElementById('carousel-dots');
+      var slides = track.querySelectorAll('.carousel-slide');
+      var total = slides.length;
+      if (total <= 1) return;
+
+      /* dots */
+      for (var i = 0; i < total; i++) {
+        (function (idx) {
+          var dot = document.createElement('i');
+          dot.addEventListener('click', function () { goToSlide(idx); resetTimer(); });
+          dotsContainer.appendChild(dot);
+        })(i);
+      }
+      updateCarousel();
+
+      /* auto-rotate */
+      startTimer();
+
+      /* touch / swipe */
+      var touchStartX = 0;
+      var touchStartY = 0;
+      var isDragging = false;
+      track.addEventListener('touchstart', function (e) {
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+        isDragging = true;
+        stopTimer();
+      }, { passive: true });
+      track.addEventListener('touchend', function (e) {
+        if (!isDragging) return;
+        isDragging = false;
+        var dx = e.changedTouches[0].clientX - touchStartX;
+        var dy = e.changedTouches[0].clientY - touchStartY;
+        if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
+          if (dx > 0) goToSlide(carouselIndex - 1);
+          else goToSlide(carouselIndex + 1);
+        }
+        startTimer();
+      }, { passive: true });
+    }
+    function goToSlide(index) {
+      var total = document.querySelectorAll('.carousel-slide').length;
+      carouselIndex = (index + total) % total;
+      updateCarousel();
+    }
+    function updateCarousel() {
+      var track = document.getElementById('carousel-track');
+      track.style.transform = 'translateX(-' + (carouselIndex * 100) + '%)';
+      var dots = document.querySelectorAll('.carousel-dots i');
+      dots.forEach(function (dot, i) {
+        dot.classList.toggle('active', i === carouselIndex);
+      });
+    }
+    function startTimer() {
+      carouselTimer = setInterval(function () { goToSlide(carouselIndex + 1); }, CAROUSEL_INTERVAL);
+    }
+    function stopTimer() { if (carouselTimer) { clearInterval(carouselTimer); carouselTimer = null; } }
+    function resetTimer() { stopTimer(); startTimer(); }
+
+    /* ==========================================================
+     *  Init
+     * ========================================================== */
+    function init() {
+      initCarousel();
+
+      /* render scene tabs immediately (热门 + 6 scenarios) */
+      var tabItems = [{ id: 'section-hot', label: '🔥 热门' }].concat(
+        SCENES.map(function (s, i) { return { id: 'scene-section-' + i, label: s.icon + ' ' + s.title }; })
+      );
+      var tabsHtml = tabItems.map(function (item, i) {
+        return '<button class="scene-tab' + (i === 0 ? ' active' : '') + '" type="button" data-target="' + item.id + '">' + item.label + '</button>';
+      }).join('');
+      document.getElementById('scene-tabs').innerHTML = tabsHtml;
+
+      /* render directly from cached data — no fetch needed */
+      var hot = PRODUCTS_DATA.hot;
+      var scenes = PRODUCTS_DATA.scenes;
+
+      /* hot products */
+      var hotContainer = document.getElementById('hot-products');
+      hotContainer.innerHTML = hot.map(function (p, i) { return cardHtml(p, i); }).join('');
+      observeLazyImages(hotContainer);
+
+      /* scene sections：先创建全部 section（保持 tab 锚点/滚动监听可用），
+         商品卡片按需渲染——场景 0 立即渲染，场景 1-5 滚动接近时再渲染 */
+      var scenesContainer = document.getElementById('scenes');
+      SCENES.forEach(function (scene, idx) {
+        var section = document.createElement('section');
+        section.className = 'section scene-section';
+        section.id = 'scene-section-' + idx;
+        section.innerHTML =
+          '<div class="section-header">' +
+            '<span class="scene-icon">' + scene.icon + '</span>' +
+            '<div><h2>' + scene.title + '</h2><p>' + scene.subtitle + '</p></div>' +
+          '</div>' +
+          '<div class="product-scroll" id="scene-' + idx + '"></div>';
+        scenesContainer.appendChild(section);
+
+        if (idx === 0) {
+          /* 首个场景首屏渲染 */
+          renderSceneProducts(0);
+        } else {
+          /* 其余场景骨架屏占位，滚动接近视口 500px 内时渲染 */
+          var scroll = section.querySelector('.product-scroll');
+          var skel = '';
+          for (var i = 0; i < 4; i++) skel += skeletonCardHtml();
+          scroll.innerHTML = skel;
+          section.setAttribute('data-scene', String(idx));
+          if (sceneObserver) sceneObserver.observe(section);
+          else renderSceneProducts(idx);
+        }
+      });
+
+      /* tab click → smooth scroll to section */
+      document.querySelectorAll('.scene-tab').forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          var targetId = this.getAttribute('data-target');
+          /* 若目标场景尚未渲染，点击 tab 时立即渲染，避免跳到空白骨架区 */
+          if (targetId.indexOf('scene-section-') === 0) {
+            var sceneIdx = Number(targetId.replace('scene-section-', ''));
+            var sectionEl = document.getElementById(targetId);
+            if (sectionEl && sceneObserver) sceneObserver.unobserve(sectionEl);
+            renderSceneProducts(sceneIdx);
+          }
+          var target = document.getElementById(targetId);
+          if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          document.querySelectorAll('.scene-tab').forEach(function (t) { t.classList.remove('active'); });
+          this.classList.add('active');
+        });
+      });
+
+      /* scroll spy → highlight active tab based on real scroll position */
+      function updateActiveTab() {
+        var tabHeight = 46;
+        var sections = document.querySelectorAll('.scene-section');
+        var activeId = null;
+        sections.forEach(function (s) {
+          if (s.getBoundingClientRect().top - tabHeight <= 10) activeId = s.id;
+        });
+        if (!activeId && sections.length > 0) activeId = sections[0].id;
+        if (!activeId) return;
+        document.querySelectorAll('.scene-tab').forEach(function (tab) {
+          tab.classList.toggle('active', tab.getAttribute('data-target') === activeId);
+        });
+        var activeTab = document.querySelector('.scene-tab.active');
+        if (activeTab) {
+          var tr = activeTab.getBoundingClientRect();
+          var cr = document.getElementById('scene-tabs').getBoundingClientRect();
+          if (tr.left < cr.left || tr.right > cr.right) {
+            activeTab.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+          }
+        }
+      }
+      var ticking = false;
+      window.addEventListener('scroll', function () {
+        if (!ticking) {
+          requestAnimationFrame(function () { updateActiveTab(); ticking = false; });
+          ticking = true;
+        }
+      }, { passive: true });
+      updateActiveTab();
+    }
+
+    init();
+  </script>
+</body>
+</html>

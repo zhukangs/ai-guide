@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>我的商品榜单 · 机汤AI</title>
+  <style>
+    *,*::before,*::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --blue: #1677ff; --blue-dark: #0e63d6; --bg: #f5f7fa;
+      --text: #15243b; --text-sub: #525f70; --text-mut: #8a94a3;
+      --border: #edf0f4; --card: #fff; --radius: 12px;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.6;
+      -webkit-font-smoothing: antialiased; max-width: 600px; margin: 0 auto; min-height: 100vh;
+    }
+    /* Header */
+    .header {
+      background: linear-gradient(135deg, #1677ff 0%, #4d9fff 100%);
+      color: #fff; padding: 28px 20px 22px; text-align: center;
+      border-radius: 0 0 20px 20px; box-shadow: 0 4px 24px rgba(22, 119, 255, .2);
+    }
+    .header h1 { font-size: 22px; font-weight: 700; margin-bottom: 6px; }
+    .header p { font-size: 13px; opacity: .85; }
+    .header .refresh-btn {
+      margin-top: 14px; display: inline-flex; align-items: center; gap: 6px;
+      background: rgba(255, 255, 255, .2); border: 1px solid rgba(255, 255, 255, .3);
+      color: #fff; padding: 7px 16px; border-radius: 20px; font-size: 13px; cursor: pointer;
+      transition: background .2s;
+    }
+    .header .refresh-btn:hover { background: rgba(255, 255, 255, .3); }
+    .header .refresh-btn:active { transform: scale(.96); }
+    .header .refresh-btn svg { width: 15px; height: 15px; }
+
+    /* States */
+    .state { text-align: center; padding: 60px 24px; }
+    .state .spinner {
+      width: 36px; height: 36px; border: 3px solid #dfe5eb; border-top-color: var(--blue);
+      border-radius: 50%; animation: spin .7s linear infinite; margin: 0 auto 14px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .state p { color: var(--text-mut); font-size: 14px; }
+    .state .cta {
+      display: inline-block; margin-top: 18px; padding: 10px 28px; background: var(--blue);
+      color: #fff; border-radius: 8px; text-decoration: none; font-size: 14px; font-weight: 600;
+      transition: background .2s;
+    }
+    .state .cta:hover { background: var(--blue-dark); }
+    .state .cta:active { transform: scale(.96); }
+
+    /* Ranking list */
+    .ranking { padding: 16px 14px 40px; }
+    .rank-card {
+      display: flex; align-items: center; gap: 12px; background: var(--card);
+      border-radius: var(--radius); padding: 14px; margin-bottom: 12px;
+      box-shadow: 0 2px 10px rgba(15, 22, 31, .05);
+      transition: transform .15s, box-shadow .15s;
+    }
+    .rank-card:active { transform: scale(.98); box-shadow: 0 4px 16px rgba(15, 22, 31, .1); }
+
+    .rank-badge {
+      flex-shrink: 0; width: 36px; height: 36px; border-radius: 10px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 18px; font-weight: 700;
+    }
+    .rank-badge.gold { background: linear-gradient(135deg, #ffd700, #ffa500); color: #fff; }
+    .rank-badge.silver { background: linear-gradient(135deg, #c0c0c0, #a8a8a8); color: #fff; }
+    .rank-badge.bronze { background: linear-gradient(135deg, #cd7f32, #b87333); color: #fff; }
+    .rank-badge.normal { background: #eef3f8; color: var(--text-mut); font-size: 15px; }
+
+    .rank-image {
+      flex-shrink: 0; width: 68px; height: 68px; border-radius: 8px; object-fit: cover;
+      background: #f5f7fa;
+    }
+    .rank-image-placeholder {
+      flex-shrink: 0; width: 68px; height: 68px; border-radius: 8px; background: #eef3f8;
+      display: flex; align-items: center; justify-content: center; color: #c6ced8; font-size: 24px;
+    }
+
+    .rank-info { flex: 1; min-width: 0; }
+    .rank-title {
+      font-size: 14px; font-weight: 600; color: var(--text); margin-bottom: 4px;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .rank-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .rank-price { font-size: 15px; font-weight: 700; color: var(--blue); }
+    .rank-price small { font-size: 11px; font-weight: 400; color: var(--text-mut); }
+    .rank-period { font-size: 11px; color: var(--text-mut); }
+    .rank-tags { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
+    .rank-tag {
+      font-size: 10px; color: var(--blue); background: #edf5ff; padding: 2px 6px;
+      border-radius: 4px; white-space: nowrap;
+    }
+
+    .rank-go {
+      flex-shrink: 0; padding: 6px 14px; background: var(--blue); color: #fff;
+      border-radius: 6px; font-size: 12px; font-weight: 600; text-decoration: none;
+      transition: background .2s; white-space: nowrap;
+    }
+    .rank-go:hover { background: var(--blue-dark); }
+
+    /* Animations */
+    .rank-card { animation: cardIn .35s ease backwards; }
+    .rank-card:nth-child(1) { animation-delay: .05s; }
+    .rank-card:nth-child(2) { animation-delay: .1s; }
+    .rank-card:nth-child(3) { animation-delay: .15s; }
+    .rank-card:nth-child(4) { animation-delay: .2s; }
+    .rank-card:nth-child(5) { animation-delay: .25s; }
+    .rank-card:nth-child(n+6) { animation-delay: .3s; }
+    @keyframes cardIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+
+    /* Footer */
+    .footer { text-align: center; padding: 20px; color: var(--text-mut); font-size: 11px; }
+    .footer a { color: var(--blue); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>🏆 我的商品榜单</h1>
+    <p id="header-sub">基于你的浏览记录生成</p>
+    <button class="refresh-btn" id="refresh-btn" style="display:none">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 12a9 9 0 0 1-9 9 9 9 0 0 1-9-9 9 9 0 0 1 9-9c2.5 0 4.8 1 6.5 2.6L21 8"/>
+        <path d="M21 3v5h-5"/>
+      </svg>
+      <span>换一批</span>
+    </button>
+  </div>
+  <div id="content"></div>
+  <div class="footer">
+    <p>数据来源：你的商品浏览记录 · <a href="/">返回机汤AI首页</a></p>
+  </div>
+
+  <script>
+    var CLIENT_KEY = 'ai-guide-client-id';
+
+    function getClientId() {
+      try { return localStorage.getItem(CLIENT_KEY) || ''; } catch (e) { return ''; }
+    }
+
+    function shuffle(arr) {
+      var a = arr.slice();
+      for (var i = a.length - 1; i > 0; i--) {
+        var j = Math.floor(Math.random() * (i + 1));
+        var tmp = a[i]; a[i] = a[j]; a[j] = tmp;
+      }
+      return a;
+    }
+
+    function escapeHtml(s) {
+      if (!s) return '';
+      return String(s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+
+    function badgeHtml(rank) {
+      if (rank === 1) return '<div class="rank-badge gold">🥇</div>';
+      if (rank === 2) return '<div class="rank-badge silver">🥈</div>';
+      if (rank === 3) return '<div class="rank-badge bronze">🥉</div>';
+      return '<div class="rank-badge normal">' + rank + '</div>';
+    }
+
+    function imageHtml(p) {
+      if (p.image_url) return '<img class="rank-image" src="' + escapeHtml(p.image_url) + '" alt="' + escapeHtml(p.title) + '" loading="lazy" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'flex\'"><div class="rank-image-placeholder" style="display:none">📦</div>';
+      return '<div class="rank-image-placeholder">📦</div>';
+    }
+
+    function renderProducts(products) {
+      var content = document.getElementById('content');
+      if (!products || products.length === 0) {
+        content.innerHTML = '<div class="state"><p>暂无浏览记录，快去和 AI 聊聊商品吧～</p><a class="cta" href="/">去和 AI 聊聊</a></div>';
+        return;
+      }
+      var picked = shuffle(products).slice(0, 10);
+      var html = '<div class="ranking">';
+      picked.forEach(function (p, i) {
+        var rank = i + 1;
+        var tags = '';
+        if (p.tags && p.tags.length) {
+          tags = '<div class="rank-tags">' + p.tags.slice(0, 3).map(function (t) {
+            return '<span class="rank-tag">' + escapeHtml(t) + '</span>';
+          }).join('') + '</div>';
+        }
+        var go = p.detail_url
+          ? '<a class="rank-go" href="' + escapeHtml(p.detail_url) + '" target="_blank" rel="noopener">去看看</a>'
+          : '';
+        var price = p.daily_price && p.daily_price !== '0'
+          ? '<span class="rank-price">¥' + escapeHtml(p.daily_price) + '<small>/天</small></span>'
+          : '';
+        var period = p.rent_period_text ? '<span class="rank-period">' + escapeHtml(p.rent_period_text) + '</span>' : '';
+        html += '<div class="rank-card">' +
+          badgeHtml(rank) +
+          imageHtml(p) +
+          '<div class="rank-info">' +
+            '<div class="rank-title">' + escapeHtml(p.title || '未知商品') + '</div>' +
+            '<div class="rank-meta">' + price + period + '</div>' +
+            tags +
+          '</div>' +
+          go +
+        '</div>';
+      });
+      html += '</div>';
+      content.innerHTML = html;
+      document.getElementById('refresh-btn').style.display = 'inline-flex';
+    }
+
+    function renderLoading() {
+      document.getElementById('content').innerHTML =
+        '<div class="state"><div class="spinner"></div><p>正在生成你的专属榜单...</p></div>';
+    }
+
+    function renderError(msg) {
+      document.getElementById('content').innerHTML =
+        '<div class="state"><p>' + escapeHtml(msg || '加载失败，请稍后重试') + '</p><a class="cta" href="/">返回首页</a></div>';
+    }
+
+    function renderNoClient() {
+      document.getElementById('content').innerHTML =
+        '<div class="state"><p>请先访问机汤AI主页，生成你的浏览记录后再来查看榜单</p><a class="cta" href="/">去机汤AI首页</a></div>';
+    }
+
+    function loadRanking() {
+      var clientId = getClientId();
+      if (!clientId) { renderNoClient(); return; }
+      renderLoading();
+      fetch('ai/v1/products/history?client_id=' + encodeURIComponent(clientId))
+        .then(function (res) {
+          if (!res.ok) throw new Error('网络异常 (' + res.status + ')');
+          return res.json();
+        })
+        .then(function (data) {
+          var products = (data && data.products) || [];
+          renderProducts(products);
+        })
+        .catch(function (err) {
+          renderError(err.message || '加载失败，请稍后重试');
+        });
+    }
+
+    document.getElementById('refresh-btn').addEventListener('click', function () {
+      // re-shuffle from the last fetched data
+      var cards = document.querySelectorAll('.rank-card');
+      if (cards.length === 0) { loadRanking(); return; }
+      // re-fetch to get fresh random order
+      loadRanking();
+    });
+
+    loadRanking();
+  </script>
+</body>
+</html>
