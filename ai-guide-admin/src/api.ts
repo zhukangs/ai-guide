@@ -13,7 +13,11 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
     token.clear()
     if (!location.pathname.endsWith('/login')) location.href = '/login'
   }
-  if (!response.ok) throw new Error(data.message || '请求失败，请稍后重试')
+  if (!response.ok) {
+    const error = new Error(data.message || '请求失败，请稍后重试') as Error & { detail?: string; code?: string }
+    error.detail = typeof data.detail === 'string' ? data.detail : undefined
+    error.code = typeof data.code === 'string' ? data.code : undefined
+    throw error
+  }
   return data as T
 }
-

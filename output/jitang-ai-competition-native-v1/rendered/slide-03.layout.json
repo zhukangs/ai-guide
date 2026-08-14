@@ -1,0 +1,1332 @@
+{
+  "schema": "openai.presentation.layout/v4",
+  "unit": "px",
+  "slide": {
+    "aid": "sl/r8az7q",
+    "id": "r8az7q",
+    "slide": 3,
+    "layoutId": "83de2c61-53d7-4382-b4d9-f5e44a7c4f77",
+    "layoutName": "Title Slide",
+    "layoutType": "title",
+    "masterLayoutId": "10f018bf-c6e1-4816-a928-c95b405b0e78",
+    "masterLayoutName": "Master",
+    "backgroundColor": "#EEF5F7",
+    "frame": {
+      "left": 0,
+      "top": 0,
+      "width": 1280,
+      "height": 720
+    }
+  },
+  "theme": {
+    "colorSchemeName": "ChatGPT",
+    "colors": {
+      "accent1": "#156082",
+      "accent2": "#E97132",
+      "accent3": "#196B24",
+      "accent4": "#0F9ED5",
+      "accent5": "#A02B93",
+      "accent6": "#4EA72E",
+      "bg1": "#FFFFFF",
+      "bg2": "#000000",
+      "tx1": "#1F1F1F",
+      "tx2": "#FFFFFF",
+      "dk1": "#000000",
+      "lt1": "#FFFFFF",
+      "dk2": "#0E2841",
+      "lt2": "#E8E8E8",
+      "hlink": "#467886",
+      "folHlink": "#96607D"
+    },
+    "typefaces": [
+      "+mn-lt"
+    ]
+  },
+  "inheritedLayers": [
+    {
+      "scope": "layout",
+      "id": "83de2c61-53d7-4382-b4d9-f5e44a7c4f77",
+      "name": "Title Slide",
+      "type": "title",
+      "parentLayoutId": "10f018bf-c6e1-4816-a928-c95b405b0e78",
+      "elements": []
+    },
+    {
+      "scope": "master",
+      "id": "10f018bf-c6e1-4816-a928-c95b405b0e78",
+      "name": "Master",
+      "type": "master",
+      "elements": []
+    }
+  ],
+  "elements": [
+    {
+      "order": 1,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/po7qtwv2",
+      "id": "1",
+      "bbox": [
+        64,
+        38,
+        430,
+        28
+      ],
+      "geometry": "rect",
+      "text": "03  /  项目背景",
+      "textPreview": "03  /  项目背景",
+      "resolvedFontSize": 14,
+      "resolvedTextStyle": {
+        "anchor": 2,
+        "fontSize": 14,
+        "typeface": "+mn-lt",
+        "color": "#597083",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "middle",
+        "insets": {
+          "top": 4.8,
+          "right": 9.6,
+          "bottom": 4.8,
+          "left": 9.6
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "03  /  项目背景"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "03  /  项目背景",
+          "resolvedTextStyle": {
+            "fontSize": 14,
+            "color": "#597083",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "03  /  项目背景",
+              "fontSize": 14,
+              "color": "#597083",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 2,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/2lgri1wb",
+      "id": "2",
+      "bbox": [
+        64,
+        76,
+        1120,
+        66
+      ],
+      "geometry": "rect",
+      "text": "租赁不是简单搜索，而是一项高门槛决策",
+      "textPreview": "租赁不是简单搜索，而是一项高门槛决策",
+      "resolvedFontSize": 38,
+      "resolvedTextStyle": {
+        "anchor": 2,
+        "fontSize": 38,
+        "typeface": "+mn-lt",
+        "color": "#102234",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "middle",
+        "insets": {
+          "top": 4.8,
+          "right": 9.6,
+          "bottom": 4.8,
+          "left": 9.6
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "租赁不是简单搜索，而是一项高门槛决策"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "租赁不是简单搜索，而是一项高门槛决策",
+          "resolvedTextStyle": {
+            "fontSize": 38,
+            "color": "#102234",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "租赁不是简单搜索，而是一项高门槛决策",
+              "fontSize": 38,
+              "color": "#102234",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 3,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/3mp8r6dw",
+      "id": "3",
+      "bbox": [
+        64,
+        150,
+        1152,
+        2
+      ],
+      "geometry": "rect",
+      "fillColor": "#D9E5EA",
+      "lineWidth": 0
+    },
+    {
+      "order": 4,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/gjypgre5",
+      "id": "4",
+      "bbox": [
+        64,
+        188,
+        552,
+        126
+      ],
+      "geometry": "roundRect",
+      "fillColor": "#FFFFFF",
+      "lineColor": "#D9E5EA",
+      "lineWidth": 1
+    },
+    {
+      "order": 5,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/hk7qpwvq",
+      "id": "5",
+      "bbox": [
+        88,
+        206,
+        68,
+        24
+      ],
+      "geometry": "rect",
+      "text": "成色",
+      "textPreview": "成色",
+      "resolvedFontSize": 13,
+      "resolvedTextStyle": {
+        "anchor": 2,
+        "fontSize": 13,
+        "typeface": "+mn-lt",
+        "color": "#25D5B2",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "middle",
+        "insets": {
+          "top": 4.8,
+          "right": 9.6,
+          "bottom": 4.8,
+          "left": 9.6
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "成色"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "成色",
+          "resolvedTextStyle": {
+            "fontSize": 13,
+            "color": "#25D5B2",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "成色",
+              "fontSize": 13,
+              "color": "#25D5B2",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 6,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/uhw7uhwf",
+      "id": "6",
+      "bbox": [
+        88,
+        236,
+        180,
+        32
+      ],
+      "geometry": "rect",
+      "text": "商品非标",
+      "textPreview": "商品非标",
+      "resolvedFontSize": 23,
+      "resolvedTextStyle": {
+        "anchor": 2,
+        "fontSize": 23,
+        "typeface": "+mn-lt",
+        "color": "#102234",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "middle",
+        "insets": {
+          "top": 4.8,
+          "right": 9.6,
+          "bottom": 4.8,
+          "left": 9.6
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "商品非标"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "商品非标",
+          "resolvedTextStyle": {
+            "fontSize": 23,
+            "color": "#102234",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "商品非标",
+              "fontSize": 23,
+              "color": "#102234",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 7,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/fip8nmdk",
+      "id": "7",
+      "bbox": [
+        274,
+        220,
+        310,
+        64
+      ],
+      "geometry": "rect",
+      "text": "同款商品存在全新、99新、95新等不同成色",
+      "textPreview": "同款商品存在全新、99新、95新等不同成色",
+      "resolvedFontSize": 16,
+      "resolvedTextStyle": {
+        "anchor": 2,
+        "fontSize": 16,
+        "typeface": "+mn-lt",
+        "color": "#597083",
+        "alignment": "left",
+        "verticalAlignment": "middle",
+        "insets": {
+          "top": 4.8,
+          "right": 9.6,
+          "bottom": 4.8,
+          "left": 9.6
+        }
+      },
+      "textLayout": {
+        "lineCount": 2,
+        "lines": [
+          {
+            "index": 1,
+            "text": "同款商品存在全新、99新、95新等不同"
+          },
+          {
+            "index": 2,
+            "text": "成色"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "同款商品存在全新、99新、95新等不同成色",
+          "resolvedTextStyle": {
+            "fontSize": 16,
+            "color": "#597083",
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "同款商品存在全新、99新、95新等不同成色",
+              "fontSize": 16,
+              "color": "#597083",
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 8,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/0fi9sbup",
+      "id": "8",
+      "bbox": [
+        648,
+        188,
+        552,
+        126
+      ],
+      "geometry": "roundRect",
+      "fillColor": "#FFFFFF",
+      "lineColor": "#D9E5EA",
+      "lineWidth": 1
+    },
+    {
+      "order": 9,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/1grq1gvu",
+      "id": "9",
+      "bbox": [
+        672,
+        206,
+        68,
+        24
+      ],
+      "geometry": "rect",
+      "text": "租期",
+      "textPreview": "租期",
+      "resolvedFontSize": 13,
+      "resolvedTextStyle": {
+        "anchor": 2,
+        "fontSize": 13,
+        "typeface": "+mn-lt",
+        "color": "#25D5B2",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "middle",
+        "insets": {
+          "top": 4.8,
+          "right": 9.6,
+          "bottom": 4.8,
+          "left": 9.6
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "租期"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "租期",
+          "resolvedTextStyle": {
+            "fontSize": 13,
+            "color": "#25D5B2",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "租期",
+              "fontSize": 13,
+              "color": "#25D5B2",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 10,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/5cbidgfi",
+      "id": "10",
+      "bbox": [
+        672,
+        236,
+        180,
+        32
+      ],
+      "geometry": "rect",
+      "text": "方案复杂",
+      "textPreview": "方案复杂",
+      "resolvedFontSize": 23,
+      "resolvedTextStyle": {
+        "anchor": 2,
+        "fontSize": 23,
+        "typeface": "+mn-lt",
+        "color": "#102234",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "middle",
+        "insets": {
+          "top": 4.8,
+          "right": 9.6,
+          "bottom": 4.8,
+          "left": 9.6
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "方案复杂"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "方案复杂",
+          "resolvedTextStyle": {
+            "fontSize": 23,
+            "color": "#102234",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "方案复杂",
+              "fontSize": 23,
+              "color": "#102234",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 11,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/kb2hkbyx",
+      "id": "11",
+      "bbox": [
+        858,
+        220,
+        310,
+        64
+      ],
+      "geometry": "rect",
+      "text": "短租、月租、长租、续租、买断等方案并存",
+      "textPreview": "短租、月租、长租、续租、买断等方案并存",
+      "resolvedFontSize": 16,
+      "resolvedTextStyle": {
+        "anchor": 2,
+        "fontSize": 16,
+        "typeface": "+mn-lt",
+        "color": "#597083",
+        "alignment": "left",
+        "verticalAlignment": "middle",
+        "insets": {
+          "top": 4.8,
+          "right": 9.6,
+          "bottom": 4.8,
+          "left": 9.6
+        }
+      },
+      "textLayout": {
+        "lineCount": 2,
+        "lines": [
+          {
+            "index": 1,
+            "text": "短租、月租、长租、续租、买断等方案"
+          },
+          {
+            "index": 2,
+            "text": "并存"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "短租、月租、长租、续租、买断等方案并存",
+          "resolvedTextStyle": {
+            "fontSize": 16,
+            "color": "#597083",
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "短租、月租、长租、续租、买断等方案并存",
+              "fontSize": 16,
+              "color": "#597083",
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 12,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/jat0b6xc",
+      "id": "12",
+      "bbox": [
+        64,
+        342,
+        552,
+        126
+      ],
+      "geometry": "roundRect",
+      "fillColor": "#FFFFFF",
+      "lineColor": "#D9E5EA",
+      "lineWidth": 1
+    },
+    {
+      "order": 13,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/i9kzi1gr",
+      "id": "13",
+      "bbox": [
+        88,
+        360,
+        68,
+        24
+      ],
+      "geometry": "rect",
+      "text": "费用",
+      "textPreview": "费用",
+      "resolvedFontSize": 13,
+      "resolvedTextStyle": {
+        "anchor": 2,
+        "fontSize": 13,
+        "typeface": "+mn-lt",
+        "color": "#25D5B2",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "middle",
+        "insets": {
+          "top": 4.8,
+          "right": 9.6,
+          "bottom": 4.8,
+          "left": 9.6
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "费用"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "费用",
+          "resolvedTextStyle": {
+            "fontSize": 13,
+            "color": "#25D5B2",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "费用",
+              "fontSize": 13,
+              "color": "#25D5B2",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 14,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/x8by9gfm",
+      "id": "14",
+      "bbox": [
+        88,
+        390,
+        180,
+        32
+      ],
+      "geometry": "rect",
+      "text": "费用分散",
+      "textPreview": "费用分散",
+      "resolvedFontSize": 23,
+      "resolvedTextStyle": {
+        "anchor": 2,
+        "fontSize": 23,
+        "typeface": "+mn-lt",
+        "color": "#102234",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "middle",
+        "insets": {
+          "top": 4.8,
+          "right": 9.6,
+          "bottom": 4.8,
+          "left": 9.6
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "费用分散"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "费用分散",
+          "resolvedTextStyle": {
+            "fontSize": 23,
+            "color": "#102234",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "费用分散",
+              "fontSize": 23,
+              "color": "#102234",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 15,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/w7ihgby1",
+      "id": "15",
+      "bbox": [
+        274,
+        374,
+        310,
+        64
+      ],
+      "geometry": "rect",
+      "text": "租金、押金、保险费、买断价需要自行拼接",
+      "textPreview": "租金、押金、保险费、买断价需要自行拼接",
+      "resolvedFontSize": 16,
+      "resolvedTextStyle": {
+        "anchor": 2,
+        "fontSize": 16,
+        "typeface": "+mn-lt",
+        "color": "#597083",
+        "alignment": "left",
+        "verticalAlignment": "middle",
+        "insets": {
+          "top": 4.8,
+          "right": 9.6,
+          "bottom": 4.8,
+          "left": 9.6
+        }
+      },
+      "textLayout": {
+        "lineCount": 2,
+        "lines": [
+          {
+            "index": 1,
+            "text": "租金、押金、保险费、买断价需要自行"
+          },
+          {
+            "index": 2,
+            "text": "拼接"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "租金、押金、保险费、买断价需要自行拼接",
+          "resolvedTextStyle": {
+            "fontSize": 16,
+            "color": "#597083",
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "租金、押金、保险费、买断价需要自行拼接",
+              "fontSize": 16,
+              "color": "#597083",
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 16,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/v69g76xg",
+      "id": "16",
+      "bbox": [
+        648,
+        342,
+        552,
+        126
+      ],
+      "geometry": "roundRect",
+      "fillColor": "#FFFFFF",
+      "lineColor": "#D9E5EA",
+      "lineWidth": 1
+    },
+    {
+      "order": 17,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/a50ze1gv",
+      "id": "17",
+      "bbox": [
+        672,
+        360,
+        68,
+        24
+      ],
+      "geometry": "rect",
+      "text": "信任",
+      "textPreview": "信任",
+      "resolvedFontSize": 13,
+      "resolvedTextStyle": {
+        "anchor": 2,
+        "fontSize": 13,
+        "typeface": "+mn-lt",
+        "color": "#25D5B2",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "middle",
+        "insets": {
+          "top": 4.8,
+          "right": 9.6,
+          "bottom": 4.8,
+          "left": 9.6
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "信任"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "信任",
+          "resolvedTextStyle": {
+            "fontSize": 13,
+            "color": "#25D5B2",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "信任",
+              "fontSize": 13,
+              "color": "#25D5B2",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 18,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/h4vil0fq",
+      "id": "18",
+      "bbox": [
+        672,
+        390,
+        180,
+        32
+      ],
+      "geometry": "rect",
+      "text": "信任更高",
+      "textPreview": "信任更高",
+      "resolvedFontSize": 23,
+      "resolvedTextStyle": {
+        "anchor": 2,
+        "fontSize": 23,
+        "typeface": "+mn-lt",
+        "color": "#102234",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "middle",
+        "insets": {
+          "top": 4.8,
+          "right": 9.6,
+          "bottom": 4.8,
+          "left": 9.6
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "信任更高"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "信任更高",
+          "resolvedTextStyle": {
+            "fontSize": 23,
+            "color": "#102234",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "信任更高",
+              "fontSize": 23,
+              "color": "#102234",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 19,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/g3mhsve5",
+      "id": "19",
+      "bbox": [
+        858,
+        374,
+        310,
+        64
+      ],
+      "geometry": "rect",
+      "text": "信用授权与长期履约让用户更加谨慎",
+      "textPreview": "信用授权与长期履约让用户更加谨慎",
+      "resolvedFontSize": 16,
+      "resolvedTextStyle": {
+        "anchor": 2,
+        "fontSize": 16,
+        "typeface": "+mn-lt",
+        "color": "#597083",
+        "alignment": "left",
+        "verticalAlignment": "middle",
+        "insets": {
+          "top": 4.8,
+          "right": 9.6,
+          "bottom": 4.8,
+          "left": 9.6
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "信用授权与长期履约让用户更加谨慎"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "信用授权与长期履约让用户更加谨慎",
+          "resolvedTextStyle": {
+            "fontSize": 16,
+            "color": "#597083",
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "信用授权与长期履约让用户更加谨慎",
+              "fontSize": 16,
+              "color": "#597083",
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 20,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/07u1ojmh",
+      "id": "20",
+      "bbox": [
+        64,
+        520,
+        1152,
+        108
+      ],
+      "geometry": "roundRect",
+      "fillColor": "#071A2B",
+      "lineWidth": 0
+    },
+    {
+      "order": 21,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/1832h4n2",
+      "id": "21",
+      "bbox": [
+        92,
+        542,
+        440,
+        38
+      ],
+      "geometry": "rect",
+      "text": "用户缺少的不是商品",
+      "textPreview": "用户缺少的不是商品",
+      "resolvedFontSize": 27,
+      "resolvedTextStyle": {
+        "anchor": 2,
+        "fontSize": 27,
+        "typeface": "+mn-lt",
+        "color": "#FFFFFF",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "middle",
+        "insets": {
+          "top": 4.8,
+          "right": 9.6,
+          "bottom": 4.8,
+          "left": 9.6
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "用户缺少的不是商品"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "用户缺少的不是商品",
+          "resolvedTextStyle": {
+            "fontSize": 27,
+            "color": "#FFFFFF",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "用户缺少的不是商品",
+              "fontSize": 27,
+              "color": "#FFFFFF",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 22,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/elcjm94b",
+      "id": "22",
+      "bbox": [
+        540,
+        534,
+        626,
+        58
+      ],
+      "geometry": "rect",
+      "text": "而是一个能够帮助他整理信息、算清成本并完成选择的顾问。",
+      "textPreview": "而是一个能够帮助他整理信息、算清成本并完成选择的顾问。",
+      "resolvedFontSize": 20,
+      "resolvedTextStyle": {
+        "anchor": 2,
+        "fontSize": 20,
+        "typeface": "+mn-lt",
+        "color": "#A7F3D0",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "middle",
+        "insets": {
+          "top": 4.8,
+          "right": 9.6,
+          "bottom": 4.8,
+          "left": 9.6
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "而是一个能够帮助他整理信息、算清成本并完成选择的顾问。"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "而是一个能够帮助他整理信息、算清成本并完成选择的顾问。",
+          "resolvedTextStyle": {
+            "fontSize": 20,
+            "color": "#A7F3D0",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "而是一个能够帮助他整理信息、算清成本并完成选择的顾问。",
+              "fontSize": 20,
+              "color": "#A7F3D0",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 23,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/z6lkfe5w",
+      "id": "23",
+      "bbox": [
+        64,
+        681,
+        420,
+        20
+      ],
+      "geometry": "rect",
+      "text": "机汤科技 · 机汤AI智能导购",
+      "textPreview": "机汤科技 · 机汤AI智能导购",
+      "resolvedFontSize": 11,
+      "resolvedTextStyle": {
+        "anchor": 2,
+        "fontSize": 11,
+        "typeface": "+mn-lt",
+        "color": "#8AA0AE",
+        "alignment": "left",
+        "verticalAlignment": "middle",
+        "insets": {
+          "top": 4.8,
+          "right": 9.6,
+          "bottom": 4.8,
+          "left": 9.6
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "机汤科技 · 机汤AI智能导购"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "机汤科技 · 机汤AI智能导购",
+          "resolvedTextStyle": {
+            "fontSize": 11,
+            "color": "#8AA0AE",
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "机汤科技 · 机汤AI智能导购",
+              "fontSize": 11,
+              "color": "#8AA0AE",
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 24,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/cju1kzm5",
+      "id": "24",
+      "bbox": [
+        1160,
+        681,
+        56,
+        20
+      ],
+      "geometry": "rect",
+      "text": "03",
+      "textPreview": "03",
+      "resolvedFontSize": 12,
+      "resolvedTextStyle": {
+        "anchor": 2,
+        "fontSize": 12,
+        "typeface": "+mn-lt",
+        "color": "#597083",
+        "bold": true,
+        "alignment": "right",
+        "verticalAlignment": "middle",
+        "insets": {
+          "top": 4.8,
+          "right": 9.6,
+          "bottom": 4.8,
+          "left": 9.6
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "03"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "03",
+          "resolvedTextStyle": {
+            "fontSize": 12,
+            "color": "#597083",
+            "bold": true,
+            "alignment": "right"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "03",
+              "fontSize": 12,
+              "color": "#597083",
+              "bold": true,
+              "alignment": "right"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    }
+  ],
+  "composeRuns": []
+}

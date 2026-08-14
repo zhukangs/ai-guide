@@ -12,31 +12,43 @@ class FeedbackController extends Controller
     {
         $limit = min(100, max(10, (int) $request->query('limit', 30)));
         $page = max(1, (int) $request->query('page', 1));
-        $query = DB::table('ai_guide_feedback');
+        $query = DB::table('ai_guide_feedback')
+            ->leftJoin('ai_guide_users', 'ai_guide_users.client_id', '=', 'ai_guide_feedback.client_id')
+            ->leftJoin('ai_guide_conversations', 'ai_guide_conversations.session_id', '=', 'ai_guide_feedback.session_id')
+            ->select(
+                'ai_guide_feedback.*',
+                'ai_guide_users.nickname as user_nickname',
+                'ai_guide_users.phone as user_phone',
+                'ai_guide_conversations.title as conversation_title',
+                'ai_guide_conversations.id as conversation_db_id'
+            );
 
         if ($request->query('status') === 'unread') {
-            $query->whereNull('read_at');
+            $query->whereNull('ai_guide_feedback.read_at');
         } elseif ($request->query('status') === 'read') {
-            $query->whereNotNull('read_at');
+            $query->whereNotNull('ai_guide_feedback.read_at');
         }
 
         $type = trim((string) $request->query('type', ''));
         if (in_array($type, ['service', 'message'], true)) {
-            $query->where('feedback_type', $type);
+            $query->where('ai_guide_feedback.feedback_type', $type);
         }
 
         $keyword = trim((string) $request->query('keyword', ''));
         if ($keyword !== '') {
             $query->where(function ($builder) use ($keyword) {
-                $builder->where('comment', 'like', '%' . $keyword . '%')
-                    ->orWhere('message_excerpt', 'like', '%' . $keyword . '%')
-                    ->orWhere('session_id', 'like', '%' . $keyword . '%');
+                $builder->where('ai_guide_users.nickname', 'like', '%' . $keyword . '%')
+                    ->orWhere('ai_guide_users.phone', 'like', '%' . $keyword . '%');
             });
         }
 
         $total = (clone $query)->count();
-        $items = $query->orderByDesc('id')->forPage($page, $limit)->get();
+        $items = $query->orderByDesc('ai_guide_feedback.id')->forPage($page, $limit)->get();
         foreach ($items as $item) {
+            $item->user_nickname = (string) ($item->user_nickname ?? '');
+            $item->user_phone = $this->maskPhone((string) ($item->user_phone ?? ''));
+            $item->conversation_title = (string) ($item->conversation_title ?? '');
+            $item->conversation_db_id = (int) ($item->conversation_db_id ?? 0);
             $item->related_message = null;
             if ($item->feedback_type !== 'message' || !$item->session_id) continue;
             $conversationId = DB::table('ai_guide_conversations')
@@ -69,4 +81,15 @@ class FeedbackController extends Controller
     }
     public function read(int $feedback){$updated=DB::table('ai_guide_feedback')->where('id',$feedback)->whereNull('read_at')->update(['read_at'=>now()]);return response()->json(['read'=>$updated>0]);}
     public function readAll(){DB::table('ai_guide_feedback')->whereNull('read_at')->update(['read_at'=>now()]);return response()->json(['read'=>true]);}
+
+    /**
+     * 手机号脱敏：138****1234；非 11 位手机号原样返回
+     */
+    private function maskPhone(string $phone): string
+    {
+        if ($phone === '' || !preg_match('/^(\d{3})\d{4}(\d{4})$/', $phone, $m)) {
+            return $phone;
+        }
+        return $m[1] . '****' . $m[2];
+    }
 }

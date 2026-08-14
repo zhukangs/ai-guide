@@ -47,9 +47,9 @@ class GoodsSearchTool implements ToolInterface
                 ],
                 'limit' => [
                     'type'    => 'integer',
-                    'default' => 5,
-                    'maximum' => 20,
-                    'description' => '每页数量，默认 5，最多 20',
+                    'default' => 3,
+                    'maximum' => 3,
+                    'description' => '每页数量，最多 3',
                 ],
             ],
             'required' => ['keyword'],
@@ -58,7 +58,11 @@ class GoodsSearchTool implements ToolInterface
 
     public function invoke(array $args): array
     {
-        $keyword = trim((string) ($args['keyword'] ?? ''));
+        $rawKeyword = $args['keyword'] ?? '';
+        if (is_array($rawKeyword)) {
+            $rawKeyword = reset($rawKeyword);
+        }
+        $keyword = is_scalar($rawKeyword) ? trim((string) $rawKeyword) : '';
         if ($keyword === '') {
             return [
                 'success' => false,
@@ -68,7 +72,9 @@ class GoodsSearchTool implements ToolInterface
         }
 
         $page  = max(1, (int) ($args['page'] ?? 1));
-        $limit = min(20, max(1, (int) ($args['limit'] ?? 5)));
+        // 接口取 5 款候选，工具内随机抽最多 3 款返回模型，避免每次都推荐固定的前 3 款。
+        $limit = min(3, max(1, (int) ($args['limit'] ?? 3)));
+        $candidateLimit = 5;
 
         // 搜索路径走配置：默认 ES 索引接口（goods_search_es/keyword），可经 AI_GUIDE_GOODS_SEARCH_PATH 回退
         $url = $this->businessApiHost . '/goods/api/v2/' . config('ai_guide.goods_search_path', 'goods_search_es/keyword');
@@ -78,7 +84,7 @@ class GoodsSearchTool implements ToolInterface
                 'query' => [
                     'keyword'   => $keyword,
                     'page'      => $page,
-                    'limit'     => $limit,
+                    'limit'     => $candidateLimit,
                     'order_by_type' => 0,
                     'rent_number' => 0,
                 ],
@@ -110,6 +116,19 @@ class GoodsSearchTool implements ToolInterface
         $total = $payload['goods_count'] ?? count($list);
 
         if (!is_array($list) || empty($list)) {
+            $fallbackKeyword = $this->categoryFallbackKeyword($keyword);
+            if (empty($args['_category_fallback']) && $fallbackKeyword !== null && $fallbackKeyword !== $keyword) {
+                $fallbackArgs = $args;
+                $fallbackArgs['keyword'] = $fallbackKeyword;
+                $fallbackArgs['_category_fallback'] = true;
+                $fallbackResult = $this->invoke($fallbackArgs);
+                if (!empty($fallbackResult['data'])) {
+                    $fallbackResult['message'] = sprintf('未找到与“%s”完全匹配的商品，已自动改用品类词“%s”搜索并返回 %d 款', $keyword, $fallbackKeyword, count($fallbackResult['data']));
+                    $fallbackResult['fallback_keyword'] = $fallbackKeyword;
+                    $fallbackResult['original_keyword'] = $keyword;
+                }
+                return $fallbackResult;
+            }
             return [
                 'success' => true,
                 'data'    => [],
@@ -118,19 +137,41 @@ class GoodsSearchTool implements ToolInterface
             ];
         }
 
-        // 第一步：构建所有 $row（不含 enrich）
+        $candidates = array_slice(array_values($list), 0, $candidateLimit);
+        if (count($candidates) > $limit) {
+            $selectedIndexes = array_rand($candidates, $limit);
+            $selectedIndexes = is_array($selectedIndexes) ? $selectedIndexes : [$selectedIndexes];
+            $candidates = array_values(array_map(function ($index) use ($candidates) {
+                return $candidates[$index];
+            }, $selectedIndexes));
+        }
+
+        // 第一步：构建随机入选的最多 3 个 $row（不含 enrich）
         $simplified = array_map(function ($item) {
-            $price = $item['price_info'] ?? [];
+            $price = is_array($item['price_info'] ?? null) ? $item['price_info'] : [];
             $labels = $item['goods_label'] ?? [];
             if (!is_array($labels)) {
                 $labels = $labels === '' ? [] : [$labels];
             }
+            $labels = array_values(array_filter(array_map(function ($label) {
+                if (is_scalar($label)) return trim((string) $label);
+                if (is_array($label)) {
+                    foreach (['label', 'name', 'title'] as $key) {
+                        if (isset($label[$key]) && is_scalar($label[$key])) return trim((string) $label[$key]);
+                    }
+                }
+                return '';
+            }, $labels)));
+            $brandPavilion = $item['brand_pavilion'] ?? '';
+            $brand = is_array($brandPavilion)
+                ? ($brandPavilion['brandName'] ?? $brandPavilion['brand_name'] ?? $brandPavilion['brand'] ?? '')
+                : $brandPavilion;
             return [
                 'item_id'       => $item['id'] ?? 0,
                 'item_no'       => $item['item_no'] ?? 0,
                 'title'         => $item['title'] ?? '',
                 'sub_title'     => $item['title'] ?? '',
-                'brand'         => $item['brand_pavilion'] ?? '',
+                'brand'         => is_scalar($brand) ? trim((string) $brand) : '',
                 'daily_price'   => (float) ($price['day_price'] ?? $price['sale_price'] ?? $price['origin_price'] ?? 0),
                 'main_pic'      => $item['main_pic'] ?? '',
                 'rent_plans'    => array_values(array_filter(array_merge(
@@ -138,7 +179,7 @@ class GoodsSearchTool implements ToolInterface
                     isset($price['rent_number']) ? [sprintf('%s期', $price['rent_number'])] : []
                 ))),
             ];
-        }, array_slice($list, 0, $limit));
+        }, $candidates);
 
         // 第二步：批量并发 enrich（缓存命中时零开销，未命中时并发请求 ≈ 单次耗时）
         if ($this->enricher !== null && !empty($simplified)) {
@@ -208,8 +249,20 @@ class GoodsSearchTool implements ToolInterface
             'success' => true,
             'data'    => $simplified,
             'total'   => (int) $total,
-            'message' => sprintf('找到 %d 款相关商品，已返回前 %d 款', $total, count($simplified)),
+            'message' => sprintf('找到 %d 款相关商品，已从前 %d 款候选中随机返回 %d 款', $total, min($candidateLimit, count($list)), count($simplified)),
         ];
+    }
+
+    /**
+     * 场景词在商品索引中可能无结果，回退到用户已明确给出的 3C 品类词。
+     */
+    private function categoryFallbackKeyword(string $keyword): ?string
+    {
+        $categories = ['手机', '相机', '笔记本', '平板', '电脑', '投影仪', '无人机', '游戏机', '耳机'];
+        foreach ($categories as $category) {
+            if (mb_strpos($keyword, $category) !== false) return $category;
+        }
+        return null;
     }
 
     /**

@@ -18,7 +18,9 @@ Route::prefix('ai/admin/v1')->group(function () {
         Route::post('/dashboard/ai-summary', [DashboardController::class, 'aiSummary'])->middleware('admin.permission:dashboard.view');
         Route::get('/config', [ConfigController::class, 'index'])->middleware('admin.permission:config.view');
         Route::put('/config/{group}', [ConfigController::class, 'update'])->middleware('admin.permission:config.update');
+        Route::post('/config/model/test', [ConfigController::class, 'testModelConnection'])->middleware('admin.permission:config.update');
         Route::post('/config/quick-question/suggest', [ConfigController::class, 'suggestQuickQuestion'])->middleware('admin.permission:config.update');
+        Route::post('/config/guide-tag/suggest', [ConfigController::class, 'suggestGuideTag'])->middleware('admin.permission:config.update');
         Route::post('/config/ai-generate', [ConfigController::class, 'generateContent'])->middleware('admin.permission:config.update');
         Route::post('/config/banner-image/suggest', [ConfigController::class, 'suggestBannerImage'])->middleware('admin.permission:config.update');
         Route::get('/shortcuts', [ShortcutController::class, 'index'])->middleware('admin.permission:shortcut.manage');

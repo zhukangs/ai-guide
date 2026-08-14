@@ -70,7 +70,7 @@ async function generatePrompt() {
   try {
     const result = await request<{ content: string; source: string }>("/prompts/generate", {
       method: "POST",
-      body: JSON.stringify({ name: form.name }),
+      body: JSON.stringify({ name: form.name, description: form.release_note }),
     });
     form.content = result.content;
     Message.success(result.source === "ai" ? "提示词内容已生成" : "已生成可编辑的基础模板");
@@ -185,7 +185,7 @@ onMounted(load);
           <div class="prompt-content-toolbar">
             <span>生成结果可继续编辑</span>
             <button type="button" class="secondary-button" :disabled="generating" @click="generatePrompt">
-              <Sparkles :size="15" />{{ generating ? "生成中" : "根据名称 AI 生成" }}
+              <Sparkles :size="15" />{{ generating ? "生成中" : "根据名称+说明 AI 生成" }}
             </button>
           </div>
           <a-textarea v-model="form.content" :auto-size="{ minRows: 12, maxRows: 18 }" />

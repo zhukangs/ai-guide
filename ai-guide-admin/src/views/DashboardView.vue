@@ -23,6 +23,7 @@ import { useRouter } from "vue-router";
 type Dashboard = {
   period: string;
   collection_status: string;
+  ai_summary: { content: string; source: string; created_at: string } | null;
   kpis: Record<string, number | null>;
   trends: any[];
   token_trends: any[];
@@ -36,6 +37,7 @@ const data = ref<Dashboard | null>(null),
   summaryLoading = ref(false),
   aiSummary = ref(""),
   summarySource = ref(""),
+  summaryCreatedAt = ref(""),
   chartEl = ref<HTMLElement>(),
   chart = ref<echarts.ECharts>(),
   tokenChartEl = ref<HTMLElement>(),
@@ -90,6 +92,13 @@ async function load() {
   loading.value = true;
   try {
     data.value = await request("/dashboard");
+    // 恢复上次生成的运营摘要：在下一次生成前一直展示
+    const saved = data.value?.ai_summary;
+    if (saved?.content) {
+      aiSummary.value = saved.content;
+      summarySource.value = saved.source || "";
+      summaryCreatedAt.value = saved.created_at || "";
+    }
   } finally {
     loading.value = false;
     setTimeout(renderChart);
@@ -100,12 +109,13 @@ async function generateSummary() {
   if (!data.value || summaryLoading.value) return;
   summaryLoading.value = true;
   try {
-    const result = await request<{ content: string; source: string }>("/dashboard/ai-summary", {
+    const result = await request<{ content: string; source: string; created_at?: string }>("/dashboard/ai-summary", {
       method: "POST",
       body: JSON.stringify({ data: data.value.kpis }),
     });
     aiSummary.value = result.content;
     summarySource.value = result.source;
+    summaryCreatedAt.value = result.created_at || new Date().toISOString();
     Message.success(result.source === "ai" ? "AI 运营摘要已生成" : "模型响应超时，已生成规则摘要");
   } catch (error) {
     Message.error(error instanceof Error ? error.message : "AI 运营摘要生成失败");
@@ -207,7 +217,11 @@ onUnmounted(() => removeEventListener("resize", resize));
       </header>
       <p v-if="aiSummary" class="ai-summary-content">{{ aiSummary }}</p>
       <div v-else class="empty-state">点击“生成汇总”，无需逐个查看指标模块</div>
-      <small v-if="summarySource === 'template'" class="summary-note">模型暂不可用，本次展示基于实时指标生成的规则摘要</small>
+      <small v-if="aiSummary && summaryCreatedAt" class="summary-note">
+        上次生成：{{ summaryCreatedAt.replace('T', ' ').slice(0, 19) }}
+        <template v-if="summarySource === 'template'"> · 模型暂不可用，本次展示基于实时指标生成的规则摘要</template>
+      </small>
+      <small v-else-if="summarySource === 'template'" class="summary-note">模型暂不可用，本次展示基于实时指标生成的规则摘要</small>
     </section>
     <section class="dashboard-grid">
       <article class="panel trend-panel drillable" title="查看会话记录" @click="router.push('/conversations')">

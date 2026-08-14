@@ -25,7 +25,7 @@ const rentSources: Array<{ key: string; name: string; categoryId: number; tag: s
   { key: 'home', name: '宅家娱乐', categoryId: 118, tag: '限时五折' },
   { key: 'travel', name: '出游神器', categoryId: 119, tag: '短租推荐' },
 ]
-const activeRentSource = ref(rentSources[0].key)
+const activeRentSource = ref('history')
 
 const loading = ref(true)
 const error = ref('')
@@ -64,6 +64,7 @@ const selectedConsultProducts = ref<BusinessProduct[]>([])
 const selectedConsultIds = computed(() => selectedConsultProducts.value.map((product) => product.id))
 const selectedConsultCategoryPath = ref('')
 const selectedRentProduct = ref<BusinessProduct | null>(null)
+const categorySource = ref<'history' | 'category'>('history')
 
 // 商品列表分页：记录当前查询参数，支持滚动到底部加载下一页
 const PAGE_SIZE = 10
@@ -76,7 +77,8 @@ const currentProductQuery = ref<
   | { kind: 'rent'; categoryId: number }
   | null
 >(null)
-const compareSource = ref<CompareProductSource>('recommend')
+type ComparePanelSource = CompareProductSource | 'recommendation-history'
+const compareSource = ref<ComparePanelSource>('recommendation-history')
 const compareLoading = ref(false)
 const compareError = ref('')
 const compareKeyword = ref('')
@@ -85,22 +87,13 @@ const title = computed(() => props.mode === 'compare' ? '请选择要对比的�
 
 onMounted(async () => {
   try {
-    if (props.mode === 'compare') {
-      await loadCompareProducts({ source: 'recommend' })
+    if (['compare', 'consult', 'rent', 'select'].includes(props.mode)) {
+      await loadHistoryProducts()
     }
-    else if (props.mode === 'consult' || props.mode === 'rent') {
-      if (props.mode === 'rent') {
-        await loadRentProducts(rentSources[0].key)
-      } else {
-        rootCategories.value = await loadCategories('0')
-        if (rootCategories.value[0]) void chooseRoot(rootCategories.value[0])
-      }
-    }
-    else if (props.mode === 'select') {
+    if (props.mode === 'consult' || props.mode === 'select') {
       rootCategories.value = await loadCategories('0')
-      if (rootCategories.value[0]) void chooseRoot(rootCategories.value[0])
     }
-    else orders.value = await fetchOrders()
+    else if (props.mode === 'orders') orders.value = await fetchOrders()
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '数据加载失败'
   } finally {
@@ -173,14 +166,14 @@ function resetConsultCategory() {
   productHasMore.value = false
 }
 
-async function showCompareSource(source: CompareProductSource) {
-  if (source === 'search') {
-    compareSource.value = source
-    return
-  }
-  if (source === 'history') {
+async function showCompareSource(source: ComparePanelSource) {
+  if (source === 'recommendation-history') {
     compareSource.value = source
     await loadHistoryProducts()
+    return
+  }
+  if (source === 'search') {
+    compareSource.value = source
     return
   }
   if (source === 'similar') {
@@ -194,6 +187,25 @@ async function showCompareSource(source: CompareProductSource) {
   await loadCompareProducts({ source })
 }
 
+async function showCategorySource(source: 'history' | 'category') {
+  categorySource.value = source
+  products.value = []
+  compareError.value = ''
+  if (source === 'history') {
+    await loadHistoryProducts()
+    return
+  }
+  if (rootCategories.value[0] && !selectedRoot.value) {
+    void chooseRoot(rootCategories.value[0])
+  }
+}
+
+const recommendationHistoryActive = computed(() => {
+  if (props.mode === 'compare') return compareSource.value === 'recommendation-history'
+  if (props.mode === 'rent') return activeRentSource.value === 'history'
+  return (props.mode === 'consult' || props.mode === 'select') && categorySource.value === 'history'
+})
+
 // 历史记录来源：把 Product（商品记录）转成 BusinessProduct 供对比选择复用
 function productToBusinessProduct(item: Product): BusinessProduct {
   return {
@@ -202,7 +214,7 @@ function productToBusinessProduct(item: Product): BusinessProduct {
     title: item.title,
     image: item.image_url,
     dailyPrice: item.daily_price ?? '0',
-    tags: item.tags ?? [],
+    tags: [...new Set((item.tags ?? []).filter((tag) => typeof tag === 'string' && tag.trim() && tag.length <= 24))].slice(0, 4),
     rentCount: '',
     condition: '',
     memory: '',
@@ -224,6 +236,13 @@ async function loadHistoryProducts() {
   } finally {
     compareLoading.value = false
   }
+}
+
+function chooseHistoryProduct(product: BusinessProduct) {
+  if (props.mode === 'compare') toggleProduct(product)
+  else if (props.mode === 'consult') toggleConsultProduct(product)
+  else if (props.mode === 'rent') toggleRentProduct(product)
+  else emit('submit', `我对${product.title}感兴趣，请基于这款商品给我推荐建议`)
 }
 
 async function loadCompareProducts(params: {
@@ -268,6 +287,16 @@ async function loadRentProducts(sourceKey: string) {
   } finally {
     compareLoading.value = false
   }
+}
+
+async function showRentSource(sourceKey: string) {
+  if (sourceKey === 'history') {
+    activeRentSource.value = sourceKey
+    selectedRentProduct.value = null
+    await loadHistoryProducts()
+    return
+  }
+  await loadRentProducts(sourceKey)
 }
 
 // 滚动到底部加载下一页
@@ -434,7 +463,47 @@ function goToLogin() {
         <button v-if="/登录/.test(error)" type="button" class="business-state-cta" @click="goToLogin">去登录</button>
       </div>
 
-      <div v-else-if="mode === 'select' || (mode === 'consult' && !selectedConsultCategoryPath)" class="category-cascade">
+      <div v-if="!loading && !error && mode === 'compare'" class="compare-source-tabs" role="tablist" aria-label="商品来源">
+        <button type="button" :class="{ active: compareSource === 'recommendation-history' }" @click="showCompareSource('recommendation-history')">推荐记录</button>
+        <button type="button" :class="{ active: compareSource === 'recommend' }" @click="showCompareSource('recommend')">推荐</button>
+        <button type="button" :class="{ active: compareSource === 'search' }" @click="showCompareSource('search')">搜索</button>
+        <button type="button" :disabled="!selectedCompareProducts.length" :class="{ active: compareSource === 'similar' }" @click="showCompareSource('similar')">找同款</button>
+      </div>
+
+      <div v-else-if="!loading && !error && mode === 'rent'" class="rent-source-tabs" role="tablist" aria-label="商品来源">
+        <button type="button" :class="{ active: activeRentSource === 'history' }" @click="showRentSource('history')"><strong>推荐记录</strong><small>最近推荐</small></button>
+        <button v-for="source in rentSources" :key="source.key" type="button" :class="{ active: activeRentSource === source.key }" @click="showRentSource(source.key)">
+          <strong>{{ source.name }}</strong><small>{{ source.tag }}</small>
+        </button>
+      </div>
+
+      <div v-else-if="!loading && !error && (mode === 'consult' || mode === 'select')" class="category-source-tabs" role="tablist" aria-label="商品来源">
+        <button type="button" :class="{ active: categorySource === 'history' }" @click="showCategorySource('history')">推荐记录</button>
+        <button type="button" :class="{ active: categorySource === 'category' }" @click="showCategorySource('category')">商品分类</button>
+      </div>
+
+      <div v-if="!loading && !error && recommendationHistoryActive" class="history-workspace">
+        <p class="compare-source-tip">优先展示 AI 曾为你推荐或聊到的商品</p>
+        <div v-if="compareLoading" class="business-state compare-state"><LoaderCircle :size="22" />推荐记录加载中...</div>
+        <div v-else-if="compareError" class="business-state error compare-state">{{ compareError }}</div>
+        <div v-else class="business-list compare-list">
+          <button v-for="product in products" :key="product.id" class="business-product" type="button" @click="chooseHistoryProduct(product)">
+            <img v-if="product.image" :src="product.image" :alt="product.title" />
+            <span v-else class="business-image-empty"></span>
+            <span class="business-product-main">
+              <strong>{{ product.title }}</strong>
+              <span class="business-tags"><i v-for="tag in product.tags" :key="tag">{{ tag }}</i></span>
+              <span v-if="product.dailyPrice !== '0'" class="business-price">¥{{ product.dailyPrice }}<small>/天</small></span>
+            </span>
+            <span v-if="mode !== 'select'" class="business-check" :class="{ selected: mode === 'compare' ? selectedIds.includes(product.id) : mode === 'consult' ? selectedConsultIds.includes(product.id) : selectedRentProduct?.id === product.id }">
+              <Check v-if="mode === 'compare' ? selectedIds.includes(product.id) : mode === 'consult' ? selectedConsultIds.includes(product.id) : selectedRentProduct?.id === product.id" :size="18" />
+            </span>
+          </button>
+          <p v-if="!products.length" class="business-empty">暂无推荐记录，先和 AI 聊聊想租的商品吧</p>
+        </div>
+      </div>
+
+      <div v-else-if="!loading && !error && categorySource === 'category' && (mode === 'select' || (mode === 'consult' && !selectedConsultCategoryPath))" class="category-cascade">
         <p class="category-hint">{{ mode === 'consult' ? '先选择具体分类，再挑选需要咨询的商品' : '选择具体分类，为你匹配更合适的租赁商品' }}</p>
         <div class="category-browser">
           <nav class="category-nav" aria-label="一级分类">
@@ -491,21 +560,13 @@ function goToLogin() {
         <p v-if="!rootCategories.length" class="business-empty">暂无可选分类</p>
       </div>
 
-      <div v-else-if="mode === 'compare'" class="compare-workspace">
-        <div class="compare-source-tabs" role="tablist" aria-label="商品来源">
-          <button type="button" :class="{ active: compareSource === 'recommend' }" @click="showCompareSource('recommend')">推荐</button>
-          <button type="button" :class="{ active: compareSource === 'search' }" @click="showCompareSource('search')">搜索</button>
-          <button type="button" :class="{ active: compareSource === 'history' }" @click="showCompareSource('history')">历史</button>
-          <button type="button" :disabled="!selectedCompareProducts.length" :class="{ active: compareSource === 'similar' }" @click="showCompareSource('similar')">找同款</button>
-        </div>
-
+      <div v-else-if="!loading && !error && mode === 'compare'" class="compare-workspace">
         <form v-if="compareSource === 'search'" class="compare-search" @submit.prevent="searchCompareProducts">
           <label><Search :size="17" /><input v-model="compareKeyword" type="search" placeholder="输入品牌或商品名，如小米15" /></label>
           <button type="submit" :disabled="!compareKeyword.trim()">搜索</button>
         </form>
 
         <p v-else-if="compareSource === 'recommend'" class="compare-source-tip">从当前推荐商品中选择两款进行对比</p>
-        <p v-else-if="compareSource === 'history'" class="compare-source-tip">从你聊过的商品中选择两款进行对比</p>
         <p v-else class="compare-source-tip">根据第一款商品查找同系列、不同规格或成色</p>
 
         <div v-if="compareLoading" class="business-state compare-state"><LoaderCircle :size="22" />商品加载中...</div>
@@ -533,7 +594,7 @@ function goToLogin() {
         </div>
       </div>
 
-      <div v-else-if="mode === 'consult'" class="consult-workspace">
+      <div v-else-if="!loading && !error && categorySource === 'category' && mode === 'consult'" class="consult-workspace">
         <div class="consult-category-heading">
           <span><small>当前分类</small><strong>{{ selectedConsultCategoryPath }}</strong></span>
           <button type="button" @click="resetConsultCategory">重选分类</button>
@@ -565,19 +626,7 @@ function goToLogin() {
         </div>
       </div>
 
-      <div v-else-if="mode === 'rent'" class="rent-workspace">
-        <div class="rent-source-tabs" role="tablist" aria-label="商品来源">
-          <button
-            v-for="source in rentSources"
-            :key="source.key"
-            type="button"
-            :class="{ active: activeRentSource === source.key }"
-            @click="loadRentProducts(source.key)"
-          >
-            <strong>{{ source.name }}</strong>
-            <small>{{ source.tag }}</small>
-          </button>
-        </div>
+      <div v-else-if="!loading && !error && mode === 'rent'" class="rent-workspace">
         <p class="compare-source-tip">选择一款商品，由 AI 帮你试算不同租期的总租金</p>
 
         <div v-if="compareLoading" class="business-state compare-state"><LoaderCircle :size="22" />商品加载中...</div>
@@ -605,7 +654,7 @@ function goToLogin() {
         </div>
       </div>
 
-      <div v-else class="orders-workspace">
+      <div v-else-if="!loading && !error && mode === 'orders'" class="orders-workspace">
         <div class="order-toolbar">
           <label><Search :size="16" /><input v-model="orderKeyword" type="search" placeholder="搜索商品或订单号" /></label>
           <div class="order-filter" role="tablist" aria-label="订单状态">
@@ -649,7 +698,7 @@ function goToLogin() {
         </footer>
       </div>
 
-      <footer v-if="mode === 'compare'" class="compare-footer">
+      <footer v-if="!loading && !error && mode === 'compare'" class="compare-footer">
         <div class="compare-slots">
           <div v-for="slot in 2" :key="slot" class="compare-slot" :class="{ filled: selectedCompareProducts[slot - 1] }">
             <template v-if="selectedCompareProducts[slot - 1]">
@@ -662,7 +711,7 @@ function goToLogin() {
         </div>
         <button class="compare-submit" type="button" :disabled="selectedIds.length !== 2" @click="compareSelected">开始对比</button>
       </footer>
-      <footer v-if="mode === 'consult'" class="compare-footer">
+      <footer v-if="!loading && !error && mode === 'consult'" class="compare-footer">
         <div v-if="selectedConsultProducts.length" class="consult-slots">
           <div v-for="product in selectedConsultProducts" :key="product.id" class="compare-slot filled">
             <img :src="product.image" alt="" />
@@ -675,7 +724,7 @@ function goToLogin() {
         </div>
         <button class="compare-submit" type="button" :disabled="!selectedConsultProducts.length" @click="consultSelected">咨询{{ selectedConsultProducts.length || '' }}个商品</button>
       </footer>
-      <footer v-if="mode === 'rent'" class="compare-footer">
+      <footer v-if="!loading && !error && mode === 'rent'" class="compare-footer">
         <div v-if="selectedRentProduct" class="consult-slots">
           <div class="compare-slot filled">
             <img :src="selectedRentProduct.image" alt="" />

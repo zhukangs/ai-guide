@@ -46,6 +46,34 @@ class RuntimeConfigService
 
     public function modelConnection(): array
     {
+        $connections = (array) $this->value('model', 'connections', []);
+        $activeId = (string) $this->value('model', 'active_connection_id', '');
+        foreach ($connections as $connection) {
+            if (!is_array($connection) || (string) ($connection['id'] ?? '') !== $activeId) continue;
+            $key = '';
+            $encrypted = (string) ($connection['api_key_encrypted'] ?? '');
+            if ($encrypted !== '') {
+                try { $key = Crypt::decryptString($encrypted); } catch (\Throwable $e) { $key = ''; }
+            }
+            // 兼容从旧版单连接迁移而来的记录：连接尚未单独保存 Key 时，
+            // 继续使用旧数据库 Key或环境变量 Key，与线上运行时的历史行为保持一致。
+            if ($key === '') {
+                $legacyEncrypted = (string) $this->value('model', 'api_key_encrypted', '');
+                if ($legacyEncrypted !== '') {
+                    try { $key = Crypt::decryptString($legacyEncrypted); } catch (\Throwable $e) { $key = ''; }
+                }
+            }
+            if ($key === '') $key = (string) config('ai_guide.qwen.api_key', '');
+            return [
+                'model' => (string) ($connection['model'] ?? ''),
+                'protocol' => (string) ($connection['protocol'] ?? 'openai'),
+                'base_url' => (string) ($connection['base_url'] ?? ''),
+                'api_key' => $key,
+                'max_tokens' => (int) ($connection['max_tokens'] ?? 4096),
+                'temperature' => (float) ($connection['temperature'] ?? 0.7),
+                'thinking_enabled' => (bool) ($connection['thinking_enabled'] ?? false),
+            ];
+        }
         $encrypted=(string)$this->value('model','api_key_encrypted','');$key='';
         if($encrypted!==''){try{$key=Crypt::decryptString($encrypted);}catch(\Throwable $e){$key='';}}
         if ($key === '') $key = (string) config('ai_guide.qwen.api_key', '');
@@ -60,6 +88,7 @@ class RuntimeConfigService
             'api_key' => $key,
             'max_tokens' => (int) $this->value('model', 'max_tokens', config('ai_guide.qwen.max_tokens', 4096)),
             'temperature' => (float) $this->value('model', 'temperature', config('ai_guide.qwen.temperature', 0.7)),
+            'thinking_enabled' => (bool) $this->value('model', 'thinking_enabled', false),
         ];
     }
 
@@ -82,8 +111,8 @@ class RuntimeConfigService
             ],
             // 人工客服链接：后台 h5 组 customer_service_url 优先，未配置时回退环境变量
             'customer_service_url' => (string) ($this->value('h5', 'customer_service_url', '') ?: config('ai_guide.customer_service_url', '')),
-            'thinking_enabled' => (bool) $this->value('model', 'thinking_enabled', false),
-            'quick_questions' => array_slice(array_column($questions,'text'), 0, 9),
+            'thinking_enabled' => (bool) ($this->modelConnection()['thinking_enabled'] ?? false),
+            'quick_questions' => array_slice(array_column($questions,'text'), 0, 15),
             'quick_questions_display_count' => 3,
             'guide_section_enabled' => (bool) $this->value('h5', 'guide_section_enabled', true),
             'guide_section_title' => (string) $this->value('h5', 'guide_section_title', 'AI 帮你选'),

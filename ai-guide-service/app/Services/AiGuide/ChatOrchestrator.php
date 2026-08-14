@@ -87,11 +87,10 @@ class ChatOrchestrator
         // 读取「深度思考」开关：关闭时不向模型请求 thinking，也不向前端下发思考过程。
         // 注意 glm-5.2 等模型即便请求未带 thinking 参数也会默认返回 thinking 内容，
         // 因此开关关闭时 $streamThinking 必须为 null，从源头阻断下发。
-        $thinkingEnabled = $this->runtimeConfig
-            ? (bool) $this->runtimeConfig->value('model', 'thinking_enabled', false)
-            : false;
+        $thinkingEnabled = false;
         if ($this->runtimeConfig) {
             $connection = $this->runtimeConfig->modelConnection();
+            $thinkingEnabled = (bool) ($connection['thinking_enabled'] ?? false);
             $this->qwen->configure($connection['model'], $connection['protocol'], $connection['api_key'], $connection['base_url']);
             $this->qwen->setThinkingEnabled($thinkingEnabled);
             // 应用后台可调的生成参数（max_tokens / temperature），覆盖 .env 默认值
@@ -211,14 +210,22 @@ class ChatOrchestrator
         // 在系统提示词末尾追加一条强制约束，降低漏标概率（后端/前端另有兜底）。
         if ($promptName === '商品推荐' || $promptName === '商品对比' || $promptName === '猜你喜欢') {
             $systemPrompt .= "\n\n【重要：协议标记】\n";
+            if ($promptName === '商品推荐' || $promptName === '猜你喜欢') {
+                $systemPrompt .= "整轮最多推荐 3 款商品；即使多次搜索也必须从所有结果中精选最多 3 款。搜索过但未入选的商品不得写入正文，也不得输出 `[[PRODUCT:{item_id}]]`。\n";
+            }
             $systemPrompt .= "你介绍过的每一款商品（包括最后一款），都必须在该商品信息段末尾单独一行输出 `[[PRODUCT:{item_id}]]`，不得遗漏。\n";
             $systemPrompt .= "注意：标记必须放在商品段落之后，不要放在段落开头或标题前面；每款商品只输出一个标记，不要在文末重复输出。";
             $systemPrompt .= "如果是商品对比，还必须在正文结束后依次输出 `[[COMPARE_CARD]]` 和 `[[COMPARE_ANALYSIS]]` JSON 块。";
         }
+        $systemPrompt .= "\n\n【商品推荐视觉层级】\n";
+        $systemPrompt .= "当本轮需要调用 goods_search 并介绍商品时，每个商品二级标题前最多使用一个与品类或定位相符的简洁 emoji（如手机用 📱、性价比用 ⚖️、轻便用 🪶）；不得使用泛化的 📦，不得在同一标题里连续使用两个或以上 emoji。\n";
+        $systemPrompt .= "“推荐理由”前统一只使用一个 ✨；如果标题或小节已有 emoji，不得再添加第二个。\n";
+        $systemPrompt .= "不同 item_id 即使商品标题相同也是不同上架商品；每个实际介绍的商品都必须输出自己的 `[[PRODUCT:{item_id}]]` 以保留下单入口。";
         // 租金试算：用户已通过【租金试算商品】指定商品，模型不应再追问"是哪款商品"
         if ($promptName === '租金试算' && is_array($attachedProduct) && !empty($attachedProduct)) {
             $systemPrompt .= "\n\n【重要：已指定商品】\n";
-            $systemPrompt .= "用户已在消息中通过【租金试算商品】附带了指定商品信息，请直接基于该商品试算不同租期的总租金，不要再追问用户是哪款商品。";
+            $systemPrompt .= "用户已在消息中通过【租金试算商品】附带了指定商品信息，请直接基于该商品试算不同租期的总租金，不要再追问用户是哪款商品，也不要搜索其他商品。\n";
+            $systemPrompt .= "优先使用附带数据中的租期方案及对应金额；只有日租金时，至少按 7 天、30 天、90 天计算，公式为总租金=日租金×租用天数。不得虚构优惠、押金或服务费；缺失费用需明确标注未计入。";
         }
         // 商品对比：ProductEnricher 已注入完整商品数据，模型无需再搜索补全
         if ($promptName === '商品对比' && is_array($attachedProduct) && !empty($attachedProduct)) {
@@ -258,8 +265,11 @@ class ChatOrchestrator
         ], function ($value) { return $value !== null; });
 
         $tools   = $this->toolRegistry->schemas();
-        // 商品对比：商品数据已由 ProductEnricher 注入，过滤 goods_search 避免模型浪费轮次搜索薄数据
-        if ($promptName === '商品对比') {
+        // 商品对比和已指定商品的租金试算：数据已由 ProductEnricher 注入，
+        // 禁止再次调用工具，避免模型重复搜索直至耗尽工具轮次后落入空回复兜底。
+        if ($promptName === '租金试算' && is_array($attachedProduct) && !empty($attachedProduct)) {
+            $tools = [];
+        } elseif ($promptName === '商品对比') {
             $tools = array_values(array_filter($tools, function (array $t): bool {
                 return ($t['function']['name'] ?? '') !== 'goods_search';
             }));
@@ -270,6 +280,8 @@ class ChatOrchestrator
         $reply   = '';
         $turns   = 0;
         $hasEmittedText = false;
+        $productSearchResultCount = 0;
+        $productSearchCompleted = false;
 
         // max_tool_turns 限制的是“允许执行工具”的轮数；额外保留一轮禁用工具的模型调用，
         // 让模型基于最后一次工具结果生成正文，避免工具刚执行完就因达到上限而返回空回答。
@@ -295,6 +307,13 @@ class ChatOrchestrator
             }
             $modelStartedAt = microtime(true);
             $availableTools = $turn < $maxToolTurns ? $tools : [];
+            // 推荐结果已拿满后禁止继续搜索，让下一轮模型直接基于已有 3 款生成正文。
+            // 否则模型可能反复调用 goods_search，直到耗尽工具轮次并触发空回复兜底。
+            if ($productSearchCompleted) {
+                $availableTools = array_values(array_filter($availableTools, function (array $tool): bool {
+                    return ($tool['function']['name'] ?? '') !== 'goods_search';
+                }));
+            }
             // 思考过程仅在 turn 0（分析阶段）下发；后续工具轮的内部思考不向用户展示
             $turnOnThinkingDone = ($turn === 0 && $onThinkingDone !== null) ? $onThinkingDone : null;
             $response = $this->qwen->chatWithTools(
@@ -355,6 +374,16 @@ class ChatOrchestrator
                 unset($toolCall);
             }
 
+            // 推荐场景一轮只允许一个商品搜索。模型偶尔会在同一次响应中
+            // 并行发出多个关键词搜索，全部执行会突破 3 款限制并让后续上下文混乱。
+            $goodsSearchKept = false;
+            $response['tool_calls'] = array_values(array_filter($response['tool_calls'], function (array $toolCall) use (&$goodsSearchKept): bool {
+                if (($toolCall['name'] ?? '') !== 'goods_search') return true;
+                if ($goodsSearchKept) return false;
+                $goodsSearchKept = true;
+                return true;
+            }));
+
             // 模型选择调用工具：先把 assistant 的 tool_calls 写入历史
             $assistantMsg = [
                 'role'      => 'assistant',
@@ -380,7 +409,19 @@ class ChatOrchestrator
             $emitProgress('searching', ['tool_count' => count($response['tool_calls'])]);
             foreach ($response['tool_calls'] as $tc) {
                 $toolStartedAt = microtime(true);
-                $result = $this->toolRegistry->invoke($tc['name'], $tc['arguments']);
+                if ($tc['name'] === 'goods_search') {
+                    $remaining = max(0, 3 - $productSearchResultCount);
+                    $tc['arguments']['page'] = 1;
+                    $tc['arguments']['limit'] = $remaining;
+                    $result = $remaining > 0
+                        ? $this->toolRegistry->invoke($tc['name'], $tc['arguments'])
+                        : ['success' => true, 'data' => [], 'message' => '已获取 3 款商品，请基于已有结果生成推荐，不要继续搜索。'];
+                    $result['data'] = array_slice((array) ($result['data'] ?? []), 0, $remaining);
+                    $productSearchResultCount += count($result['data']);
+                    $productSearchCompleted = true;
+                } else {
+                    $result = $this->toolRegistry->invoke($tc['name'], $tc['arguments']);
+                }
                 if ($onProducts !== null && $tc['name'] === 'goods_search') {
                     $products = $this->historyProducts((array) ($result['data'] ?? []));
                     if (!empty($products)) {
@@ -405,18 +446,19 @@ class ChatOrchestrator
 
         // 达到上限仍未收敛,补一个兜底回复
         if ($reply === '') {
-            $reply = '抱歉,我反复调用工具仍未得出结论,请换一种描述再试一次。';
+            $reply = $promptName === '租金试算' && is_array($attachedProduct) && !empty($attachedProduct)
+                ? $this->rentCalculationFallback($attachedProduct)
+                : '抱歉,我反复调用工具仍未得出结论,请换一种描述再试一次。';
             $history[] = ['role' => 'assistant', 'content' => $reply];
             if ($onDelta !== null) {
                 $onDelta($reply);
             }
         }
 
-        $suggestions = $this->followUpSuggestions($promptName, $interactionType, $visibleUserMessage, $attachedProduct, $allToolCalls);
         $coupons = $this->couponCards($allToolCalls);
 
         // 后端兜底：模型偶尔漏输出 [[PRODUCT:]] 标记，从工具结果补标记到存储回复（影响刷新/历史查看）
-        $replyPatched = $this->ensureProductMarkers($reply, $allToolCalls);
+        $replyPatched = $this->ensureProductMarkers($reply, $allToolCalls, $promptName);
         if ($replyPatched !== $reply) {
             $reply = $replyPatched;
             for ($index = count($history) - 1; $index >= 0; $index--) {
@@ -430,7 +472,10 @@ class ChatOrchestrator
         // 历史商品兜底：follow-up 回复常直接引用历史商品而不重新搜索（本轮无 goods_search 结果）。
         // 只要回复中出现商品标题，就补 [[PRODUCT:]] 标记到文末，并把商品数据推给前端渲染卡片，
         // 保证"回复里出现商品 → 底部有对应卡片（下单入口）"。
-        $historyProductPool = $this->historyProductPool($history);
+        $hasCurrentGoodsSearch = !empty(array_filter($allToolCalls, function (array $call): bool {
+            return ($call['name'] ?? '') === 'goods_search';
+        }));
+        $historyProductPool = $hasCurrentGoodsSearch ? [] : $this->historyProductPool($history);
         if (!empty($historyProductPool)) {
             list($replyWithHistory, $matchedHistoryProducts) = $this->ensureHistoryProductMarkers($reply, $historyProductPool);
             if ($replyWithHistory !== $reply) {
@@ -448,6 +493,9 @@ class ChatOrchestrator
                 $onProducts($matchedHistoryProducts);
             }
         }
+
+        // 等商品标记和历史商品校准完成后，再根据最终回复与实际商品生成下一步问题。
+        $suggestions = $this->followUpSuggestions($promptName, $interactionType, $visibleUserMessage, $reply, $attachedProduct, $allToolCalls);
 
         if (!empty($suggestions) || !empty($coupons)) {
             for ($index = count($history) - 1; $index >= 0; $index--) {
@@ -484,6 +532,34 @@ class ChatOrchestrator
             'model_calls' => $modelCalls,
             'prompt_version' => (int) (($this->runtimeConfig->all()['prompt']['version'] ?? 0)),
         ];
+    }
+
+    /**
+     * 租金试算确定性兜底：模型偶发空响应时，直接用已选商品的真实日租金计算，
+     * 避免把无工具调用误报成“反复调用工具”。
+     */
+    private function rentCalculationFallback(array $attachedProducts): string
+    {
+        $product = is_array($attachedProducts[0] ?? null) ? $attachedProducts[0] : [];
+        $title = trim((string) ($product['title'] ?? '所选商品')) ?: '所选商品';
+        $rawPrice = trim((string) ($product['daily_price'] ?? ''));
+        $dailyPrice = is_numeric($rawPrice) ? (float) $rawPrice : 0.0;
+
+        if ($dailyPrice <= 0) {
+            return "暂时无法准确试算 **{$title}**：当前商品数据没有有效日租金。请切换该商品的具体规格或租期后再试，我不会用 0 元或猜测价格计算。";
+        }
+
+        $money = function (float $amount): string {
+            return rtrim(rtrim(number_format($amount, 2, '.', ''), '0'), '.');
+        };
+        $daily = $money($dailyPrice);
+        $lines = [];
+        foreach ([7, 30, 90] as $days) {
+            $lines[] = "- **{$days} 天**：¥" . $money($dailyPrice * $days) . "（¥{$daily}/天 × {$days} 天）";
+        }
+
+        return "### {$title} 租金试算\n\n" . implode("\n", $lines)
+            . "\n\n以上按当前日租金 **¥{$daily}/天** 直接计算，仅包含基础租金；押金、保险、优惠券及服务费因当前数据未提供，未计入结果。实际金额以下单页为准。";
     }
 
     private function modelHistory(array $history): array
@@ -764,9 +840,8 @@ class ChatOrchestrator
         return trim($content);
     }
 
-    private function followUpSuggestions(?string $promptName, string $interactionType, string $message, ?array $attachedProduct, array $toolCalls): array
+    private function followUpSuggestions(?string $promptName, string $interactionType, string $message, string $reply, ?array $attachedProduct, array $toolCalls): array
     {
-        if ($interactionType === 'recommendation') return [];
         if ($promptName === '优惠活动') {
             return ['哪些优惠更适合短期租用？', '我已经领取了哪些优惠券？', '使用优惠券要注意什么？'];
         }
@@ -782,11 +857,52 @@ class ChatOrchestrator
                 ? ['按租金和使用周期怎么选？', '这些商品分别更适合谁？', '下单前需要确认哪些信息？']
                 : ['这款适合短期租用吗？', '租赁时要注意哪些信息？', '还有相似商品可以推荐吗？'];
         }
-        if ($promptName === '猜你喜欢') {
-            return ['换个品类推荐？', '帮我对比前两款', '预算更低的有哪些？'];
+        $products = [];
+        foreach ($toolCalls as $call) {
+            if (($call['name'] ?? '') !== 'goods_search') continue;
+            foreach ((array) ($call['result']['data'] ?? []) as $item) {
+                if (!is_array($item)) continue;
+                $id = trim((string) ($item['item_id'] ?? ''));
+                $title = trim((string) ($item['title'] ?? ''));
+                if ($id !== '' && $title !== '' && !isset($products[$id])) $products[$id] = $title;
+            }
         }
-        if ($promptName === '商品推荐' || !empty($toolCalls)) {
-            return ['更看重性价比应该选哪款？', '短租和长租分别怎么选？', '帮我对比前两款商品'];
+        foreach ((array) $attachedProduct as $item) {
+            if (!is_array($item)) continue;
+            $id = trim((string) ($item['item_id'] ?? $item['id'] ?? ''));
+            $title = trim((string) ($item['title'] ?? ''));
+            if ($id !== '' && $title !== '' && !isset($products[$id])) $products[$id] = $title;
+        }
+        if (!empty($products) || $promptName === '猜你喜欢' || $promptName === '商品推荐') {
+            $titles = array_values($products);
+            $count = count($titles);
+            $suggestions = [];
+
+            // 优先承接回复中已经提出的关键选择，让用户一键表态。
+            if (mb_strpos($reply, '手机替代') !== false && mb_strpos($reply, '独立相机') !== false) {
+                $suggestions[] = '我接受用影像旗舰手机替代相机';
+                $suggestions[] = '只推荐适合旅行的独立相机';
+            } elseif (preg_match('/(?:预算|每天).{0,8}(\d+(?:\.\d+)?)\s*元/u', $message, $budget)) {
+                $suggestions[] = '只看每天 ' . $budget[1] . ' 元以内的商品';
+            } else {
+                $suggestions[] = '按性价比帮我选出最合适的一款';
+            }
+
+            if ($count >= 2) {
+                $a = mb_substr($titles[0], 0, 14);
+                $b = mb_substr($titles[1], 0, 14);
+                $suggestions[] = $a === $b ? '帮我对比前两款的租金和配置' : '对比' . $a . '和' . $b;
+            } elseif ($count === 1) {
+                $suggestions[] = '这款更适合短租还是长租？';
+            }
+
+            if (mb_strpos($reply, '旅行') !== false) {
+                $suggestions[] = '按租用 7 天帮我计算费用';
+            } else {
+                $suggestions[] = '按短租和长租分别给我建议';
+            }
+            $suggestions[] = '换一批同类商品';
+            return array_slice(array_values(array_unique($suggestions)), 0, 3);
         }
         if (mb_strpos($message, '订单') !== false) {
             return ['这个订单当前是什么状态？', '租金和账单怎么查看？', '归还或续租需要注意什么？'];
@@ -823,7 +939,7 @@ class ChatOrchestrator
                 'daily_price' => (string) ($item['daily_price'] ?? '0'),
                 'currency' => (string) ($item['currency'] ?? 'CNY'),
                 'rent_period_text' => (string) ($item['rent_period_text'] ?? ''),
-                'tags' => array_values(array_filter(array_map('strval', (array) ($item['tags'] ?? $item['rent_plans'] ?? [])))),
+                'tags' => $this->normalizeProductTags($item['tags'] ?? $item['rent_plans'] ?? []),
                 'detail_url' => (string) ($item['detail_url'] ?? ''),
             ];
         }
@@ -840,6 +956,19 @@ class ChatOrchestrator
             }
         }
         return array_values($merged);
+    }
+
+    private function normalizeProductTags($value): array
+    {
+        $tags = [];
+        foreach ((array) $value as $tag) {
+            if (!is_scalar($tag)) continue;
+            $tag = trim((string) $tag);
+            if ($tag === '' || mb_strlen($tag) > 24 || isset($tags[$tag])) continue;
+            $tags[$tag] = true;
+            if (count($tags) >= 4) break;
+        }
+        return array_keys($tags);
     }
 
     private function historyComparePair(array $products): ?array
@@ -930,12 +1059,12 @@ class ChatOrchestrator
 
     /**
      * 后端兜底：模型偶尔漏输出 [[PRODUCT:]] 标记，从工具结果补标记到存储回复。
-     * 按 ## 标题段落匹配商品标题，在段落末尾插入标记；无标题时补到文末。
+     * 按 ## 标题段落匹配商品标题，仅在匹配到的推荐段落末尾插入标记。
      */
-    private function ensureProductMarkers(string $reply, array $allToolCalls): string
+    private function ensureProductMarkers(string $reply, array $allToolCalls, ?string $promptName = null): string
     {
         // 去重：模型可能对同一商品输出多个 [[PRODUCT:]] 标记，只保留第一次出现的
-        $reply = $this->dedupProductMarkers($reply);
+        $reply = $this->dedupProductMarkers($reply, 3);
 
         // 从 goods_search 工具结果收集 item_id => title
         $products = [];
@@ -953,6 +1082,12 @@ class ChatOrchestrator
         }
         if (empty($products)) return $reply;
 
+        // 只保留本轮搜索结果中的有效标记，避免模型编造/复制的 ID 占用 3 个卡片名额。
+        $reply = preg_replace_callback('/`?\[\[PRODUCT:([^\]]+)\]\]`?/', function ($match) use ($products) {
+            return isset($products[trim($match[1])]) ? $match[0] : '';
+        }, $reply);
+        $reply = $this->dedupProductMarkers($reply, 3);
+
         // 已有标记的 item_id
         $existing = [];
         if (preg_match_all('/\[\[PRODUCT:([^\]]+)\]\]/', $reply, $matches)) {
@@ -966,6 +1101,11 @@ class ChatOrchestrator
         // 这些是模型为商品写独立推荐段落的信号；不匹配 **加粗**（那是段内子标题如"推荐理由"）
         preg_match_all('/^(?:##\s+.+|\d+[.、]\s+.+)$/m', $reply, $headingMatches, PREG_OFFSET_CAPTURE);
         $headings = $headingMatches[0];
+        $genericHeadingPattern = '/(?:选择建议|总结|简单总结|下单提醒|推荐理由|商品信息|整体来看|怎么选|结论)/u';
+        $productHeadingIndexes = [];
+        foreach ($headings as $i => $heading) {
+            if (!preg_match($genericHeadingPattern, $heading[0])) $productHeadingIndexes[] = $i;
+        }
 
         // 需要插入的标记，记录字节偏移
         $usedHeadings = [];
@@ -1002,12 +1142,26 @@ class ChatOrchestrator
                 }
             }
 
-            // 兜底：模型未按 `## 标题` 段落输出（如简短 follow-up 回复）时，
-            // 补到文末，保证工具返回的每个商品都有对应卡片（下单入口）
+            // 只为正文中确实有独立推荐段落的商品补标记。
+            // 搜索过但未被模型入选的商品不应在文末生成额外卡片。
             if ($sectionEnd === null) {
-                $sectionEnd = strlen($reply);
+                // 标题被模型缩写/改写时，按工具结果顺序分配下一个未使用的商品标题段。
+                // 只使用排除了“选择建议/总结”等的标题，避免把卡片补到普通小节。
+                // 只有商品标题段数足以与本轮商品一一对应时才做顺序兜底，
+                // 否则正文可能只精选了部分商品，不能把未推荐商品强行补进来。
+                if (count($productHeadingIndexes) >= count($products)) {
+                    foreach ($productHeadingIndexes as $headingIndex) {
+                        if (isset($usedHeadings[$headingIndex])) continue;
+                        $usedHeadings[$headingIndex] = true;
+                        $sectionEnd = isset($headings[$headingIndex + 1]) ? $headings[$headingIndex + 1][1] : strlen($reply);
+                        break;
+                    }
+                }
+                if ($sectionEnd === null) continue;
             }
-            $insertions[] = ['offset' => (int) $sectionEnd, 'marker' => "\n\n[[PRODUCT:{$itemId}]]"];
+            $prefix = $sectionEnd > 0 && substr($reply, $sectionEnd - 1, 1) === "\n" ? '' : "\n\n";
+            $suffix = $sectionEnd < strlen($reply) ? "\n\n" : '';
+            $insertions[] = ['offset' => (int) $sectionEnd, 'marker' => "{$prefix}[[PRODUCT:{$itemId}]]{$suffix}"];
         }
 
         if (empty($insertions)) return $reply;
@@ -1044,7 +1198,7 @@ class ChatOrchestrator
     /**
      * 历史商品兜底：follow-up 回复常直接引用历史商品而不重新搜索（本轮 tool_calls 为空），
      * 此时回复中出现商品标题却无 [[PRODUCT:]] 标记、前端也就拿不到商品数据渲染卡片。
-     * 按标题（全标题或前 4 字符前缀）匹配回复，把匹配商品的标记补到文末。
+     * 仅按完整商品标题匹配本次回复；未被正文明确点名的历史商品标记会被移除。
      */
     private function ensureHistoryProductMarkers(string $reply, array $pool): array
     {
@@ -1056,24 +1210,17 @@ class ChatOrchestrator
         }
         $matchedProducts = [];
         $usedTitles = [];
+        $matchedIds = [];
         foreach ($pool as $product) {
             $itemId = trim((string) ($product['item_id'] ?? ''));
             $title = trim((string) ($product['title'] ?? ''));
             if ($itemId === '' || $title === '') continue;
             if (isset($usedTitles[$title])) continue; // 同标题（重复上架）只处理一次
-            // 已有标记的商品同样参与"引用匹配"：前端渲染卡片需要商品数据，
-            // 仅推送补了新标记的商品会漏掉模型已自行输出标记的情况
-            $hit = isset($existing[$itemId]);
-            if (!$hit) {
-                $hit = mb_strpos($reply, $title) !== false;
-            }
-            if (!$hit) {
-                // 前缀匹配：用标题长度一半（至少 5 字符），避免"联想小新"等品牌词把未提及的同系商品误匹配进来
-                $prefixLen = max(5, (int) (mb_strlen($title) / 2));
-                $hit = mb_strpos($reply, mb_substr($title, 0, $prefixLen)) !== false;
-            }
+            $replyWithoutMarkers = preg_replace('/`?\[\[PRODUCT:[^\]]+\]\]`?/', '', $reply);
+            $hit = mb_strpos($replyWithoutMarkers, $title) !== false;
             if ($hit) {
                 $usedTitles[$title] = true;
+                $matchedIds[$itemId] = true;
                 $matchedProducts[] = $product;
                 if (!isset($existing[$itemId])) {
                     $existing[$itemId] = true;
@@ -1081,6 +1228,16 @@ class ChatOrchestrator
                 }
             }
         }
+        // 模型可能从上一轮复制多个商品标记。本次正文没有完整点名的商品不应显示卡片。
+        $poolIds = [];
+        foreach ($pool as $product) {
+            $poolIds[trim((string) ($product['item_id'] ?? ''))] = true;
+        }
+        $reply = preg_replace_callback('/`?\[\[PRODUCT:([^\]]+)\]\]`?/', function ($match) use ($poolIds, $matchedIds) {
+            $id = trim($match[1]);
+            return isset($poolIds[$id]) && !isset($matchedIds[$id]) ? '' : $match[0];
+        }, $reply);
+        $reply = preg_replace('/\n{3,}/', "\n\n", $reply);
         return [$reply, $matchedProducts];
     }
 
@@ -1088,15 +1245,17 @@ class ChatOrchestrator
      * 去重：模型可能对同一商品输出多个 [[PRODUCT:]] 标记。
      * 只保留每个 item_id 第一次出现的标记，防止前端渲染重复商品卡片。
      */
-    private function dedupProductMarkers(string $reply): string
+    private function dedupProductMarkers(string $reply, ?int $limit = null): string
     {
         $seen = [];
-        $reply = preg_replace_callback('/`?\[\[PRODUCT:([^\]]+)\]\]`?/', function ($m) use (&$seen) {
+        $kept = 0;
+        $reply = preg_replace_callback('/`?\[\[PRODUCT:([^\]]+)\]\]`?/', function ($m) use (&$seen, &$kept, $limit) {
             $id = trim($m[1]);
-            if (isset($seen[$id])) {
+            if (isset($seen[$id]) || ($limit !== null && $kept >= $limit)) {
                 return '';  // 删除重复标记
             }
             $seen[$id] = true;
+            $kept++;
             return $m[0];  // 保留第一次出现的标记
         }, $reply);
         // 清理删除后可能残留的多余空行

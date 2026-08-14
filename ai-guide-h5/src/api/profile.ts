@@ -30,7 +30,7 @@ export async function updateProfile(clientId: string, payload: { nickname?: stri
 
 export async function getProductHistory(clientId: string): Promise<Product[]> {
   const response = await fetch(`${API_BASE}/ai/v1/products/history?client_id=${encodeURIComponent(clientId)}`)
-  if (!response.ok) throw new Error('商品记录加载失败')
+  if (!response.ok) throw new Error('推荐记录加载失败')
   const data = await response.json() as { products?: Product[] }
   return data.products ?? []
 }

@@ -19,7 +19,7 @@ const tabs: Array<{ key: ConfigTab; label: string; description: string; risk?: b
   { key: 'guide', label: '场景标签', description: 'AI 帮你选快捷场景' },
   { key: 'banners', label: '轮播海报', description: '首页运营海报与跳转' },
 ];
-const loading = ref(false), generatingQuestion = ref(false), aiGenerating=ref(''), contentTarget=ref<Banner|null>(null), imageGenerating=ref<Banner|null>(null),
+const loading = ref(false), generatingQuestion = ref(false), generatingTag = ref(false), aiGenerating=ref(''), contentTarget=ref<Banner|null>(null), imageGenerating=ref<Banner|null>(null),
   form = reactive({
     welcome_title: "",
     welcome_copy: "",
@@ -36,7 +36,7 @@ async function load() {
   const d = await request<{ groups: any }>("/config");
   Object.assign(form, d.groups.h5 || {});
   form.customer_service_url = d.groups.h5?.customer_service_url || "";
-  form.quick_questions = Array.isArray(d.groups.h5?.quick_questions) ? d.groups.h5.quick_questions.slice(0,9).map((item:any,index:number)=>typeof item==='string'?{text:item,enabled:true,sort:index+1}:{text:item.text||'',enabled:item.enabled!==false,sort:item.sort||index+1}) : [];
+  form.quick_questions = Array.isArray(d.groups.h5?.quick_questions) ? d.groups.h5.quick_questions.slice(0,15).map((item:any,index:number)=>typeof item==='string'?{text:item,enabled:true,sort:index+1}:{text:item.text||'',enabled:item.enabled!==false,sort:item.sort||index+1}) : [];
   form.quick_questions_display_count=3;
   form.guide_section_enabled=d.groups.h5?.guide_section_enabled!==false;
   form.guide_section_title=d.groups.h5?.guide_section_title||"AI 帮你选";
@@ -44,7 +44,7 @@ async function load() {
   form.banners = Array.isArray(d.groups.h5?.banners) ? d.groups.h5.banners : [];
 }
 async function addQuestion() {
-  if (form.quick_questions.length >= 9 || generatingQuestion.value) return;
+  if (form.quick_questions.length >= 15 || generatingQuestion.value) return;
   generatingQuestion.value = true;
   try {
     const data = await request<{ suggestion: string; source: 'ai'|'ai_cache'|'template' }>("/config/quick-question/suggest", { method: "POST", body: JSON.stringify({ existing: form.quick_questions.map(item=>item.text) }) });
@@ -60,8 +60,21 @@ async function addQuestion() {
 function addBanner() {
   form.banners.push({ title: "", image_url: "", link_url: "", enabled: true });
 }
-function addGuideTag() {
-  if (form.guide_tags.length < 20) form.guide_tags.push("");
+async function addGuideTagByAI() {
+  if (form.guide_tags.length >= 20 || generatingTag.value) return;
+  generatingTag.value = true;
+  try {
+    const data = await request<{ suggestion: string; source: 'ai'|'ai_cache'|'template' }>("/config/guide-tag/suggest", { method: "POST", body: JSON.stringify({ existing: form.guide_tags.map(tag=>tag.trim()).filter(Boolean) }) });
+    const emptyIndex = form.guide_tags.findIndex(tag => !tag.trim());
+    if (emptyIndex >= 0) form.guide_tags[emptyIndex] = data.suggestion;
+    else if (form.guide_tags.length < 20) form.guide_tags.push(data.suggestion);
+    if (data.source === 'ai' || data.source === 'ai_cache') Message.success("AI 已生成一个场景标签，可继续修改"); else Message.warning("AI 暂时响应较慢，已使用推荐标签，可继续修改");
+  } catch {
+    if (form.guide_tags.length < 20) form.guide_tags.push("");
+    Message.warning("AI 生成失败，请手动填写");
+  } finally {
+    generatingTag.value = false;
+  }
 }
 async function generateContent(type:'welcome_title'|'welcome_copy'|'banner_title',target?:Banner){
   if(aiGenerating.value)return;
@@ -101,7 +114,7 @@ async function save() {
       ? { welcome_title: form.welcome_title, welcome_copy: form.welcome_copy, customer_service_url: form.customer_service_url.trim() }
       : activeTab.value === 'questions'
         ? {
-            quick_questions: form.quick_questions.filter(item=>item.text.trim()).slice(0,9).map((item,index)=>({...item,text:item.text.trim(),sort:index+1})),
+            quick_questions: form.quick_questions.filter(item=>item.text.trim()).slice(0,15).map((item,index)=>({...item,text:item.text.trim(),sort:index+1})),
             quick_questions_display_count: form.quick_questions_display_count,
           }
         : activeTab.value === 'guide'
@@ -164,10 +177,10 @@ onMounted(load);
       <header>
         <div>
           <h3>你可以这样问</h3>
-          <p>最多配置 9 条；每页展示 3 条，只有启用的问题会参与“换一换”</p>
+          <p>最多配置 15 条；每页展示 3 条，只有启用的问题会参与“换一换”</p>
         </div>
         <div class="question-toolbar"><label>H5 每页固定展示 3 条</label>
-        <button class="secondary-button" :disabled="form.quick_questions.length >= 9 || generatingQuestion" @click="addQuestion">
+        <button class="secondary-button" :disabled="form.quick_questions.length >= 15 || generatingQuestion" @click="addQuestion">
           <RefreshCw v-if="generatingQuestion" :size="16" class="spin"/><Plus v-else :size="16" />{{ generatingQuestion ? 'AI 生成中' : 'AI 添加问题' }}
         </button></div>
       </header>
@@ -200,7 +213,9 @@ onMounted(load);
         </div>
         <div class="banner-actions">
           <a-switch v-model="form.guide_section_enabled" checked-text="展示" unchecked-text="隐藏" />
-          <button class="secondary-button" :disabled="form.guide_tags.length >= 20" @click="addGuideTag"><Plus :size="16" />添加标签</button>
+          <button class="secondary-button" :disabled="form.guide_tags.length >= 20 || generatingTag" @click="addGuideTagByAI">
+            <RefreshCw v-if="generatingTag" :size="16" class="spin"/><Sparkles v-else :size="16" />{{ generatingTag ? 'AI 生成中' : 'AI 添加标签' }}
+          </button>
         </div>
       </header>
       <a-form :model="form" layout="vertical" class="guide-config-form">
@@ -212,7 +227,7 @@ onMounted(load);
           <a-input v-model="form.guide_tags[index]" :max-length="20" placeholder="例如：商务办公" />
           <button class="table-action danger" title="删除" @click="form.guide_tags.splice(index,1)"><Trash2 :size="16" /></button>
         </div>
-        <div v-if="!form.guide_tags.length" class="empty-state">暂无场景标签，点击右上角添加</div>
+        <div v-if="!form.guide_tags.length" class="empty-state">暂无场景标签，点击右上角 AI 添加标签</div>
       </div>
     </section>
     <section v-else class="panel config-list-panel config-tab-panel">

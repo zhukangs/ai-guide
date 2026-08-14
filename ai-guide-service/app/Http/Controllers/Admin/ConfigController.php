@@ -32,6 +32,13 @@ class ConfigController extends Controller
         $groups['model']['base_url']=$groups['model']['base_url']??config('ai_guide.qwen.base_url','');
         $groups['model']['max_tokens']=$groups['model']['max_tokens']??(int)config('ai_guide.qwen.max_tokens',4096);
         $groups['model']['temperature']=$groups['model']['temperature']??(float)config('ai_guide.qwen.temperature',0.7);
+        if (!empty($groups['model']['connections']) && is_array($groups['model']['connections'])) {
+            $groups['model']['connections'] = array_map(function (array $connection): array {
+                $connection['api_key_masked'] = !empty($connection['api_key_encrypted']) ? '已配置（数据库加密）' : '未配置';
+                unset($connection['api_key_encrypted']);
+                return $connection;
+            }, $groups['model']['connections']);
+        }
         $hasDbKey=!empty($groups['model']['api_key_encrypted']);unset($groups['model']['api_key_encrypted']);
         $groups['model']['api_key_masked']=$hasDbKey?'已配置（数据库加密）':(config('ai_guide.qwen.api_key')?'已配置（环境变量）':'未配置');
         return response()->json(['groups' => $groups]);
@@ -52,7 +59,7 @@ class ConfigController extends Controller
                 if ($text === '') continue;
                 $normalized[] = ['text'=>mb_substr($text,0,60),'enabled'=>is_array($item)?filter_var($item['enabled']??true,FILTER_VALIDATE_BOOLEAN):true,'sort'=>count($normalized)+1];
             }
-            $values['quick_questions'] = array_slice($normalized, 0, 9);
+            $values['quick_questions'] = array_slice($normalized, 0, 15);
         }
         if ($group === 'h5' && isset($values['quick_questions_display_count'])) $values['quick_questions_display_count'] = max(1,min(10,(int)$values['quick_questions_display_count']));
         if ($group === 'h5' && isset($values['guide_section_title'])) {
@@ -64,6 +71,46 @@ class ConfigController extends Controller
             }, (array) $values['guide_tags']))), 0, 20);
         }
         if($group==='model'){
+            if (isset($values['connections'])) {
+                $existing = (array) $runtime->value('model', 'connections', []);
+                $existingById = [];
+                foreach ($existing as $item) if (is_array($item)) $existingById[(string) ($item['id'] ?? '')] = $item;
+                // 兼容旧版单模型配置：首次迁移为 connections 时，沿用旧的加密 Key，
+                // 避免管理端显示“已配置”但保存后实际把 Key 清空。
+                $legacyEncryptedKey = (string) $runtime->value('model', 'api_key_encrypted', '');
+                $normalized = [];
+                foreach (array_slice((array) $values['connections'], 0, 20) as $item) {
+                    if (!is_array($item)) continue;
+                    $id = preg_replace('/[^a-zA-Z0-9_-]/', '', (string) ($item['id'] ?? '')) ?: (string) \Illuminate\Support\Str::uuid();
+                    $protocol = (string) ($item['protocol'] ?? 'openai');
+                    $baseUrl = rtrim(trim((string) ($item['base_url'] ?? '')), '/');
+                    if (!in_array($protocol, ['openai', 'anthropic'], true)) return response()->json(['message'=>'模型协议不合法'],422);
+                    if ($baseUrl === '' || !filter_var($baseUrl, FILTER_VALIDATE_URL)) return response()->json(['message'=>'模型服务地址不合法'],422);
+                    $maxTokens = (int) ($item['max_tokens'] ?? 4096);
+                    $temperature = (float) ($item['temperature'] ?? .7);
+                    if ($maxTokens < 256 || $maxTokens > 8192) return response()->json(['message'=>'最大输出 Token 须在 256-8192 之间'],422);
+                    if ($temperature < 0 || $temperature > 2) return response()->json(['message'=>'温度须在 0-2 之间'],422);
+                    $encrypted = (string) ($existingById[$id]['api_key_encrypted'] ?? '');
+                    if ($encrypted === '' && empty($existing) && empty($normalized)) $encrypted = $legacyEncryptedKey;
+                    $plainKey = trim((string) ($item['api_key'] ?? ''));
+                    if ($plainKey !== '') $encrypted = Crypt::encryptString($plainKey);
+                    $normalized[] = [
+                        'id'=>$id, 'name'=>mb_substr(trim((string)($item['name']??'未命名连接')),0,40),
+                        'model'=>mb_substr(trim((string)($item['model']??'')),0,64), 'protocol'=>$protocol,
+                        'base_url'=>mb_substr($baseUrl,0,255), 'api_key_encrypted'=>$encrypted,
+                        'thinking_enabled'=>(bool)($item['thinking_enabled']??false), 'max_tokens'=>$maxTokens,
+                        'temperature'=>round($temperature,2),
+                    ];
+                }
+                if (empty($normalized)) return response()->json(['message'=>'至少保留一个模型连接'],422);
+                $ids = array_column($normalized, 'id');
+                $activeId = (string) ($values['active_connection_id'] ?? '');
+                if (!in_array($activeId, $ids, true)) return response()->json(['message'=>'请选择一个启用的模型连接'],422);
+                $values = array_merge(array_intersect_key($values, array_flip(['thinking_enabled','max_tool_turns'])), [
+                    'connections'=>$normalized, 'active_connection_id'=>$activeId,
+                    'thinking_enabled'=>(bool)($normalized[array_search($activeId,$ids,true)]['thinking_enabled']??false),
+                ]);
+            }
             $model=trim((string)($values['model']??''));if($model!=='')$values['model']=mb_substr($model,0,64);
             $protocol=(string)($values['protocol']??'');if($protocol!==''&&!in_array($protocol,['openai','anthropic'],true))return response()->json(['message'=>'模型协议不合法'],422);
             $baseUrl=trim((string)($values['base_url']??''));if($baseUrl!==''&&!filter_var($baseUrl,FILTER_VALIDATE_URL))return response()->json(['message'=>'模型服务地址不合法'],422);if($baseUrl!=='')$values['base_url']=rtrim(mb_substr($baseUrl,0,255),'/');
@@ -102,17 +149,81 @@ class ConfigController extends Controller
         return response()->json(['message' => '配置已保存']);
     }
 
+    public function testModelConnection(Request $request, ChatClient $client, RuntimeConfigService $runtime)
+    {
+        @set_time_limit(15);
+        $connection = (array) $request->input('connection', []);
+        $model = trim((string) ($connection['model'] ?? ''));
+        $protocol = (string) ($connection['protocol'] ?? 'openai');
+        $baseUrl = rtrim(trim((string) ($connection['base_url'] ?? '')), '/');
+        if ($model === '' || !in_array($protocol, ['openai','anthropic'], true) || !filter_var($baseUrl, FILTER_VALIDATE_URL)) {
+            return response()->json(['message'=>'请完整填写模型、协议和服务地址'],422);
+        }
+        $key = trim((string) ($connection['api_key'] ?? ''));
+        if ($key === '') {
+            $id = (string) ($connection['id'] ?? '');
+            foreach ((array) $runtime->value('model','connections',[]) as $saved) {
+                if (!is_array($saved) || (string)($saved['id']??'') !== $id) continue;
+                try { $key = Crypt::decryptString((string)($saved['api_key_encrypted']??'')); } catch (\Throwable $e) { $key = ''; }
+            }
+        }
+        // 尚未保存过的新 connections（由旧版单模型配置在前端临时转换）没有可匹配的 ID，
+        // 此时安全复用当前运行配置中的 Key，保证“已配置”的模型可以直接测试。
+        if ($key === '') {
+            $current = $runtime->modelConnection();
+            $sameLegacyConnection = empty((array) $runtime->value('model','connections', []))
+                && (string) ($current['model'] ?? '') === $model
+                && (string) ($current['protocol'] ?? '') === $protocol
+                && rtrim((string) ($current['base_url'] ?? ''), '/') === $baseUrl;
+            if ($sameLegacyConnection) $key = (string) ($current['api_key'] ?? '');
+        }
+        // 多连接中尚未写入独立 Key 的迁移记录，沿用旧数据库 Key或环境变量 Key。
+        if ($key === '') {
+            $legacyEncrypted = (string) $runtime->value('model', 'api_key_encrypted', '');
+            if ($legacyEncrypted !== '') {
+                try { $key = Crypt::decryptString($legacyEncrypted); } catch (\Throwable $e) { $key = ''; }
+            }
+        }
+        if ($key === '') $key = (string) config('ai_guide.qwen.api_key', '');
+        if ($key === '') return response()->json(['message'=>'请填写模型 Key 后再测试'],422);
+        $started = microtime(true);
+        try {
+            $client->configure($model,$protocol,$key,$baseUrl);
+            $client->setThinkingEnabled(false); $client->setMaxTokens(16); $client->setTimeout(10.0);
+            $result=$client->chatWithTools([['role'=>'user','content'=>'只回复：连接成功']],[],false);
+            if (trim((string)($result['content']??'')) === '') throw new \RuntimeException('模型返回空内容');
+            return response()->json(['ok'=>true,'message'=>'连接成功','latency_ms'=>(int)round((microtime(true)-$started)*1000)]);
+        } catch (\Throwable $e) {
+            $raw = $e->getMessage();
+            if (stripos($raw, '429') !== false || stripos($raw, 'quota') !== false || stripos($raw, 'throttling') !== false) {
+                $message = '连接已建立，但服务商额度已耗尽或请求受限，请检查账户额度后重试';
+                $code = 'quota_exhausted';
+            } elseif (stripos($raw, '401') !== false || stripos($raw, 'unauthorized') !== false || stripos($raw, 'invalid api') !== false) {
+                $message = '认证失败，请检查模型 Key 是否正确或是否有该模型权限';
+                $code = 'unauthorized';
+            } elseif (stripos($raw, 'timed out') !== false || stripos($raw, 'timeout') !== false) {
+                $message = '连接超时，请检查服务地址或网络状态';
+                $code = 'timeout';
+            } elseif (stripos($raw, '404') !== false) {
+                $message = '接口或模型不存在，请检查服务地址、协议和模型名称';
+                $code = 'not_found';
+            } else {
+                $message = '连接测试失败，请检查协议、地址和模型配置';
+                $code = 'connection_failed';
+            }
+            return response()->json(['ok'=>false,'message'=>$message,'code'=>$code,'detail'=>mb_substr($raw,0,500)],422);
+        }
+    }
+
     public function suggestQuickQuestion(Request $request, ChatClient $client, RuntimeConfigService $runtime)
     {
         @set_time_limit(20);
         $existing = array_slice(array_values(array_filter(array_map('strval', (array) $request->input('existing', [])))), 0, 10);
-        $cachedSuggestions=['周末想租 Switch 和朋友打游戏，月付贵吗','预算有限，租哪款手机更划算','出差一周适合租什么轻薄本','拍旅行视频推荐租什么相机','学生做设计适合租哪款电脑','想短租平板追剧，有什么推荐','两款手机的日租金怎么对比','第一次租游戏本要注意什么','会议直播适合租什么设备','预算每天20元能租什么相机','租一个月和平时短租哪个划算'];
-        foreach($cachedSuggestions as $candidate){if(!in_array($candidate,$existing,true))return response()->json(['suggestion'=>$candidate,'source'=>'ai_cache']);}
         $messages = [
             ['role'=>'system','content'=>'你是3C数码租赁平台的运营文案助手。生成一条用户可能向AI导购提出的自然中文问题。必须与手机、电脑、平板、相机、游戏设备或数码租赁相关；包含用途、预算、租期、对比或具体场景中的至少一个；不超过30个汉字；只输出问题本身，不加引号、序号或解释。禁止调用任何工具。'],
-            ['role'=>'user','content'=>'已有问题：'.json_encode($existing, JSON_UNESCAPED_UNICODE).'。请生成一条不重复的新问题。'],
+            ['role'=>'user','content'=>'已有问题：'.json_encode($existing, JSON_UNESCAPED_UNICODE).'。请生成一条与上述都不重复的新问题。'],
         ];
-        try {
+        $attempt = function () use ($client, $runtime, $messages, $existing) {
             $connection = $runtime->modelConnection();
             $client->configure($connection['model'], $connection['protocol'], $connection['api_key'], $connection['base_url']);
             $client->setThinkingEnabled(false);
@@ -121,13 +232,52 @@ class ConfigController extends Controller
             $result = $client->chatWithTools($messages, [], false);
             $suggestion = trim(preg_replace('/^[\s\-\d\.、"“”]+|["“”]+$/u', '', (string) ($result['content'] ?? '')));
             $suggestion = mb_substr(preg_split('/\r?\n/', $suggestion)[0] ?? '', 0, 60);
-            if ($suggestion === '') throw new \RuntimeException('模型未生成有效问题');
-            return response()->json(['suggestion'=>$suggestion,'source'=>'ai']);
-        } catch (\Throwable $e) {
-            $pool=['预算有限，租哪款手机更划算','出差一周适合租什么轻薄本','拍旅行视频推荐租什么相机','学生做设计适合租哪款电脑','想短租平板追剧，有什么推荐','两款手机的日租金怎么对比','第一次租游戏本要注意什么','会议直播适合租什么设备','预算每天20元能租什么相机','租一个月和平时短租哪个划算'];
-            foreach($pool as $candidate){if(!in_array($candidate,$existing,true))return response()->json(['suggestion'=>$candidate,'source'=>'template']);}
-            return response()->json(['suggestion'=>'请推荐一款适合我预算的数码设备','source'=>'template']);
+            if ($suggestion === '' || in_array($suggestion, $existing, true)) throw new \RuntimeException('模型未生成有效问题');
+            return $suggestion;
+        };
+        for ($i = 0; $i < 2; $i++) {
+            try {
+                return response()->json(['suggestion' => $attempt(), 'source' => 'ai']);
+            } catch (\Throwable $e) {
+                if ($i === 0) usleep(400000);
+            }
         }
+        $pool=['预算有限，租哪款手机更划算','出差一周适合租什么轻薄本','拍旅行视频推荐租什么相机','学生做设计适合租哪款电脑','想短租平板追剧，有什么推荐','两款手机的日租金怎么对比','第一次租游戏本要注意什么','会议直播适合租什么设备','预算每天20元能租什么相机','租一个月和平时短租哪个划算'];
+        foreach($pool as $candidate){if(!in_array($candidate,$existing,true))return response()->json(['suggestion'=>$candidate,'source'=>'template']);}
+        return response()->json(['suggestion'=>'请推荐一款适合我预算的数码设备','source'=>'template']);
+    }
+    public function suggestGuideTag(Request $request, ChatClient $client, RuntimeConfigService $runtime)
+    {
+        @set_time_limit(20);
+        $existing = array_slice(array_values(array_filter(array_map('strval', (array) $request->input('existing', [])))), 0, 20);
+        $messages = [
+            ['role' => 'system', 'content' => '你是3C数码租赁平台的运营文案助手。生成一个首页"AI 帮你选"快捷场景标签。标签必须是使用场景或商品类型的简短描述（如"商务办公""旅行拍摄""游戏娱乐"），不超过8个汉字，不包含标点和符号，只输出标签本身，不加引号、序号或解释。禁止调用任何工具。'],
+            ['role' => 'user', 'content' => '已有标签：' . json_encode($existing, JSON_UNESCAPED_UNICODE) . '。请生成一个与上述都不重复的新标签。'],
+        ];
+        $attempt = function () use ($client, $runtime, $messages, $existing) {
+            $connection = $runtime->modelConnection();
+            $client->configure($connection['model'], $connection['protocol'], $connection['api_key'], $connection['base_url']);
+            $client->setThinkingEnabled(false);
+            $client->setMaxTokens(30);
+            $client->setTimeout(12.0);
+            $result = $client->chatWithTools($messages, [], false);
+            $suggestion = trim(preg_replace('/^[\s\-\d\.、"“”]+|["“”]+$/u', '', (string) ($result['content'] ?? '')));
+            $suggestion = mb_substr(preg_split('/\r?\n/', $suggestion)[0] ?? '', 0, 8);
+            if ($suggestion === '' || in_array($suggestion, $existing, true)) throw new \RuntimeException('模型未生成有效标签');
+            return $suggestion;
+        };
+        for ($i = 0; $i < 2; $i++) {
+            try {
+                return response()->json(['suggestion' => $attempt(), 'source' => 'ai']);
+            } catch (\Throwable $e) {
+                if ($i === 0) usleep(400000);
+            }
+        }
+        $pool = ['通勤办公','户外拍摄','电竞娱乐','网课学习','视频剪辑','直播带货','家庭影院','商务出差','设计创作','展会租赁','旅行打卡','亲子娱乐','户外运动','临时办公','新品体验','聚会轰趴'];
+        foreach ($pool as $candidate) {
+            if (!in_array($candidate, $existing, true)) return response()->json(['suggestion' => $candidate, 'source' => 'template']);
+        }
+        return response()->json(['suggestion' => '数码好物推荐', 'source' => 'template']);
     }
     public function generateContent(Request $request,AdminAiGenerator $ai)
     {

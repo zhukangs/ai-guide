@@ -28,9 +28,6 @@ function onIframeLoad() {
   }
 }
 
-function openExternal() {
-  window.open(props.url, '_blank', 'noopener')
-}
 </script>
 
 <template>

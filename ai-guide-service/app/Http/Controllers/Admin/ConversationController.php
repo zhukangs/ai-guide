@@ -18,12 +18,18 @@ class ConversationController extends Controller
 
     public function index(Request $request)
     {
-        $query = DB::table('ai_guide_conversations');
+        $query = DB::table('ai_guide_conversations')
+            ->leftJoin('ai_guide_users', 'ai_guide_users.client_id', '=', 'ai_guide_conversations.client_id')
+            ->select('ai_guide_conversations.*', 'ai_guide_users.nickname as user_nickname', 'ai_guide_users.phone as user_phone', 'ai_guide_users.avatar as user_avatar');
         $this->filters($query, $request);
         $perPage = min(100, max(10, (int) $request->query('per_page', 20)));
         $page = max(1, (int) $request->query('page', 1));
         $total = (clone $query)->count();
-        $items = $query->orderByDesc('last_message_at')->forPage($page, $perPage)->get();
+        $items = $query->orderByDesc('ai_guide_conversations.last_message_at')->forPage($page, $perPage)->get();
+        foreach ($items as $item) {
+            $item->user_nickname = (string) ($item->user_nickname ?? '');
+            $item->user_phone = $this->maskPhone((string) ($item->user_phone ?? ''));
+        }
         return response()->json(['items'=>$items,'pagination'=>['page'=>$page,'per_page'=>$perPage,'total'=>$total,'last_page'=>(int)ceil($total/$perPage)]]);
     }
 
@@ -37,8 +43,14 @@ class ConversationController extends Controller
 
     public function show(int $conversation)
     {
-        $item = DB::table('ai_guide_conversations')->where('id',$conversation)->first();
+        $item = DB::table('ai_guide_conversations')
+            ->leftJoin('ai_guide_users', 'ai_guide_users.client_id', '=', 'ai_guide_conversations.client_id')
+            ->select('ai_guide_conversations.*', 'ai_guide_users.nickname as user_nickname', 'ai_guide_users.phone as user_phone', 'ai_guide_users.avatar as user_avatar')
+            ->where('ai_guide_conversations.id', $conversation)
+            ->first();
         if (!$item) return response()->json(['message'=>'会话不存在'],404);
+        $item->user_nickname = (string) ($item->user_nickname ?? '');
+        $item->user_phone = $this->maskPhone((string) ($item->user_phone ?? ''));
         $messages = DB::table('ai_guide_conversation_messages')->where('conversation_id',$conversation)->orderBy('sequence')->get();
         foreach ($messages as $message) {
             $decoded = json_decode((string) ($message->products_json ?? ''), true);
@@ -74,9 +86,20 @@ class ConversationController extends Controller
         return response()->json(['conversation'=>$item,'messages'=>$messages,'requests'=>$requests]);
     }
 
+    /**
+     * 手机号脱敏：138****1234；非 11 位手机号原样返回
+     */
+    private function maskPhone(string $phone): string
+    {
+        if ($phone === '' || !preg_match('/^(\d{3})\d{4}(\d{4})$/', $phone, $m)) {
+            return $phone;
+        }
+        return $m[1] . '****' . $m[2];
+    }
+
     private function filters($query, Request $request): void
     {
-        $keyword=trim((string)$request->query('keyword',''));if($keyword!=='')$query->where(function($q)use($keyword){$q->where('title','like','%'.$keyword.'%')->orWhere('session_id','like','%'.$keyword.'%');});
+        $keyword=trim((string)$request->query('keyword',''));if($keyword!=='')$query->where(function($q)use($keyword){$q->where('ai_guide_users.nickname','like','%'.$keyword.'%')->orWhere('ai_guide_users.phone','like','%'.$keyword.'%');});
         $status=(string)$request->query('status','');if(in_array($status,['active','completed','failed'],true))$query->where('status',$status);
         $from=(string)$request->query('from','');if($from!=='')$query->where('last_message_at','>=',$from);
         $to=(string)$request->query('to','');if($to!=='')$query->where('last_message_at','<=',$to);

@@ -119,7 +119,7 @@ class UserProfileController extends Controller
                     'image_url'        => (string) ($item['image_url'] ?? ''),
                     'daily_price'      => (string) ($item['daily_price'] ?? '0'),
                     'rent_period_text' => (string) ($item['rent_period_text'] ?? ''),
-                    'tags'             => array_values(array_filter(array_map('strval', (array) ($item['tags'] ?? [])))),
+                    'tags'             => $this->normalizeProductTags($item['tags'] ?? []),
                     'detail_url'       => (string) ($item['detail_url'] ?? ''),
                 ];
             }
@@ -130,6 +130,19 @@ class UserProfileController extends Controller
         }
 
         return response()->json(['products' => $products]);
+    }
+
+    private function normalizeProductTags($value): array
+    {
+        $tags = [];
+        foreach ((array) $value as $tag) {
+            if (!is_scalar($tag)) continue;
+            $tag = trim((string) $tag);
+            if ($tag === '' || mb_strlen($tag) > 24 || isset($tags[$tag])) continue;
+            $tags[$tag] = true;
+            if (count($tags) >= 4) break;
+        }
+        return array_keys($tags);
     }
 
     private function validateClientId(string $clientId): string

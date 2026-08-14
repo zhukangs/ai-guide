@@ -44,6 +44,8 @@ export interface ChatMessage {
   products?: Product[]
   suggestions?: string[]
   streamStage?: ChatStage
+  /** 本轮请求已等待秒数，用于在正文输出前提供真实的时间反馈。 */
+  elapsedSeconds?: number
   usedProductSearch?: boolean
   progressCollapsed?: boolean
   /** AI 思考过程（深度思考开启时流式回填，仅当轮展示，不持久化）。 */

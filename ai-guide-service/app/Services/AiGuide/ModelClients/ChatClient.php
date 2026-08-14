@@ -191,6 +191,9 @@ class ChatClient
                 'type' => 'enabled',
                 'budget_tokens' => min($this->thinkingBudget, max(256, $this->maxTokens - 1)),
             ];
+        } else {
+            // 显式关闭思考：部分模型（如 deepseek）未指定时默认开启，会占用 max_tokens 预算导致正文截断
+            $payload['thinking'] = ['type' => 'disabled'];
         }
         if ($system !== '') {
             $payload['system'] = $system;
@@ -400,6 +403,9 @@ class ChatClient
                 'type' => 'enabled',
                 'budget_tokens' => min($this->thinkingBudget, max(256, $this->maxTokens - 1)),
             ];
+        } else {
+            // 显式关闭思考：部分模型（如 deepseek）未指定时默认开启，会占用 max_tokens 预算导致正文截断
+            $payload['thinking'] = ['type' => 'disabled'];
         }
         if ($system !== '') {
             $payload['system'] = $system;

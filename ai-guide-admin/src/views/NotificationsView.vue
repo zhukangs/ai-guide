@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
-import { BellRing, CheckCheck, MessageSquareText, RotateCcw, Search, ThumbsDown, ThumbsUp } from "lucide-vue-next";
+import { useRouter } from "vue-router";
+import { BellRing, CheckCheck, ExternalLink, MessageSquareText, RotateCcw, Search, ThumbsDown, ThumbsUp } from "lucide-vue-next";
 import { Message } from "@arco-design/web-vue";
 import { request } from "../api";
 import ConversationMessageContent from "../components/ConversationMessageContent.vue";
+const router = useRouter();
 
 type FeedbackItem = {
   id: number;
@@ -15,6 +17,10 @@ type FeedbackItem = {
   tags_json?: string | null;
   created_at: string;
   read_at?: string | null;
+  user_nickname: string;
+  user_phone: string;
+  conversation_title: string;
+  conversation_db_id: number;
   related_message?: {
     content: string;
     content_format: string;
@@ -90,6 +96,11 @@ async function openDetail(item: FeedbackItem) {
     unreadCount.value = Math.max(0, unreadCount.value - 1);
   }
 }
+function goConversation() {
+  if (selected.value?.conversation_db_id) {
+    router.push(`/conversations?open=${selected.value.conversation_db_id}`);
+  }
+}
 async function readAll() {
   await request("/feedback/read-all", { method: "POST" });
   items.value.forEach((item) => (item.read_at ||= new Date().toISOString()));
@@ -116,7 +127,7 @@ onMounted(load);
     </section>
 
     <section class="notification-filters">
-      <a-input v-model="filters.keyword" allow-clear placeholder="搜索反馈内容或 Session ID" @press-enter="search"><template #prefix><Search :size="15" /></template></a-input>
+      <a-input v-model="filters.keyword" allow-clear placeholder="按用户昵称 / 手机号筛选" @press-enter="search"><template #prefix><Search :size="15" /></template></a-input>
       <a-select v-model="filters.status" allow-clear placeholder="阅读状态"><a-option value="unread">未读</a-option><a-option value="read">已读</a-option></a-select>
       <a-select v-model="filters.type" allow-clear placeholder="消息类型"><a-option value="service">服务评价</a-option><a-option value="message">AI 回复反馈</a-option></a-select>
       <button class="primary-button" @click="search"><Search :size="16" />查询</button>
@@ -126,7 +137,7 @@ onMounted(load);
     <section class="notification-page-list" :class="{ loading }">
       <button v-for="item in items" :key="item.id" type="button" :class="{ unread: !item.read_at }" @click="openDetail(item)">
         <span :class="['notification-type-icon', tone(item)]"><component :is="icon(item)" :size="18" /></span>
-        <span class="notification-page-main"><span><b>{{ label(item) }}</b><i v-if="!item.read_at">未读</i></span><p>{{ summary(item) }}</p><small v-if="item.session_id">Session：{{ item.session_id }}</small></span>
+        <span class="notification-page-main"><span><b>{{ label(item) }}</b><i v-if="!item.read_at">未读</i></span><p>{{ summary(item) }}</p><small v-if="item.user_nickname || item.user_phone">用户：{{ item.user_nickname || '未设置昵称' }} · {{ item.user_phone || '—' }}</small><small v-if="item.session_id">Session：{{ item.session_id }}</small></span>
         <time>{{ item.created_at }}</time>
       </button>
       <div v-if="!loading && !items.length" class="notification-page-empty"><BellRing :size="30" /><b>暂无符合条件的消息</b><span>调整筛选条件后再试试</span></div>
@@ -140,6 +151,20 @@ onMounted(load);
       <template #title>{{ selected ? label(selected) : "消息详情" }}</template>
       <div v-if="selected" class="notification-detail">
         <div class="notification-detail-meta"><span :class="['status-chip', selected.read_at ? 'neutral' : 'success']">{{ selected.read_at ? "已读" : "未读" }}</span><time>{{ selected.created_at }}</time></div>
+        <section class="notification-meta-card">
+          <h3>消息信息</h3>
+          <div class="notification-meta-grid">
+            <div class="notification-meta-item"><dt>用户昵称</dt><dd>{{ selected.user_nickname || '未设置' }}</dd></div>
+            <div class="notification-meta-item"><dt>手机号</dt><dd>{{ selected.user_phone || '—' }}</dd></div>
+            <div class="notification-meta-item wide">
+              <dt>关联会话</dt>
+              <dd class="conversation-ref">
+                <span class="conversation-ref-title" :title="selected.conversation_title || '暂无会话标题'">{{ selected.conversation_title || '—' }}</span>
+                <button v-if="selected.conversation_db_id" type="button" class="meta-action" title="查看会话记录" @click="goConversation"><ExternalLink :size="13" /></button>
+              </dd>
+            </div>
+          </div>
+        </section>
         <section><h3>用户反馈</h3><p>{{ selected.comment || "用户未填写补充说明" }}</p></section>
         <section v-if="selected.related_message || selected.message_excerpt" class="notification-ai-reply">
           <h3>相关 AI 回复</h3>
@@ -153,7 +178,6 @@ onMounted(load);
           <p v-else>{{ selected.message_excerpt }}</p>
         </section>
         <section v-if="tags(selected).length"><h3>反馈标签</h3><div class="notification-tags"><span v-for="tag in tags(selected)" :key="tag">{{ tag }}</span></div></section>
-        <dl><div><dt>消息编号</dt><dd>#{{ selected.id }}</dd></div><div v-if="selected.session_id"><dt>Session ID</dt><dd>{{ selected.session_id }}</dd></div></dl>
       </div>
     </a-drawer>
   </div>

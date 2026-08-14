@@ -121,7 +121,7 @@ function productOf(item: Record<string, unknown>): BusinessProduct {
   }
 }
 
-export type CompareProductSource = 'recommend' | 'search' | 'similar' | 'history'
+export type CompareProductSource = 'recommend' | 'search' | 'similar' | 'history' | 'category'
 
 export async function fetchCompareProducts(params: {
   source?: CompareProductSource

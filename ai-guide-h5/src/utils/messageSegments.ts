@@ -6,9 +6,38 @@ export type MessageSegment =
   | { key: string; type: 'compare' }
 
 const PRODUCT_MARKER = /`?\[\[PRODUCT:([^\]\r\n]+)\]\]`?/g
+const GENERIC_HEADING = /(?:选择建议|总结|简单总结|下单提醒|推荐理由|商品信息|整体来看|怎么选|结论)/i
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * 流式阶段模型可能把所有 PRODUCT 标记延迟到文末。当下一个商品标题已出现时，
+ * 上一个商品段已经完整，可按工具结果顺序在前端临时补标，让卡片紧跟段落出现。
+ * 最终 result.reply 仍由后端统一校准，临时补标不会写入会话。
+ */
+function withStreamingProductMarkers(content: string, products: Product[]): string {
+  if (!products.length) return content
+  // 兼容模型常见的商品标题格式：Markdown 标题、数字/中文编号、
+  // “推荐二：”以及单独一行的加粗标题。小节标题通过 GENERIC_HEADING 排除。
+  const headings = [...content.matchAll(/^[ \t]*(?:(?:#{1,6}\s+|\d+[.、)]\s*|第?[一二三四五1-5]款?[.、：:)\s]+|推荐[一二三四五1-5]?[.、：:)\s]+).+|\*\*[^\n]+\*\*)[ \t]*$/gm)]
+  const productHeadings = headings.filter((heading) => !GENERIC_HEADING.test(heading[0]))
+  if (productHeadings.length < 2) return content
+
+  const insertions: Array<{ offset: number; marker: string }> = []
+  const maxCompletedSections = Math.min(productHeadings.length - 1, products.length, 3)
+  for (let index = 0; index < maxCompletedSections; index += 1) {
+    const start = productHeadings[index].index ?? 0
+    const end = productHeadings[index + 1].index ?? content.length
+    const section = content.slice(start, end)
+    if (/\[\[PRODUCT:[^\]]+\]\]/.test(section)) continue
+    insertions.push({ offset: end, marker: `\n\n[[PRODUCT:${String(products[index].item_id)}]]\n\n` })
+  }
+  return insertions.sort((a, b) => b.offset - a.offset).reduce(
+    (result, insertion) => result.slice(0, insertion.offset) + insertion.marker + result.slice(insertion.offset),
+    content,
+  )
 }
 
 /**
@@ -38,14 +67,9 @@ function buildClusteredProductSegments(content: string, productsById: Map<string
     .filter((product): product is Product => Boolean(product))
   if (markedProducts.length !== uniqueMatches.length) return null
 
-  // 同标题去重：平台存在同一商品的重复上架（不同 item_id、标题相同，如"理光卡片机"出现两次），
-  // 只保留第一个，避免同一商品标题下渲染多张卡片
-  const seenTitles = new Set<string>()
-  const uniqueProducts = markedProducts.filter((product) => {
-    if (seenTitles.has(product.title)) return false
-    seenTitles.add(product.title)
-    return true
-  })
+  // item_id 才是商品唯一标识。不同上架商品可能同名（例如都叫“便携本”），
+  // 不能按标题去重，否则会吞掉其中一张卡片和下单入口。
+  const uniqueProducts = markedProducts.slice(0, 3)
 
   const cleanContent = content.replace(/`?\[\[PRODUCT:[^\]\r\n]+\]\]`?/g, '').trim()
 
@@ -182,11 +206,14 @@ export function buildMessageSegments(message: ChatMessage): MessageSegment[] {
   }
 
   const products = message.products ?? []
+  if (message.streamStage && message.streamStage !== 'completed') {
+    content = withStreamingProductMarkers(content, products)
+  }
   const productsById = new Map(products.map((product) => [String(product.item_id), product]))
   const relocatedSegments = buildClusteredProductSegments(content, productsById)
   if (relocatedSegments) return relocatedSegments
   const renderedIds = new Set<string>()
-  const renderedTitles = new Set<string>()
+  const maxProductCards = 3
   const segments: MessageSegment[] = []
   let cursor = 0
   let match: RegExpExecArray | null
@@ -199,11 +226,9 @@ export function buildMessageSegments(message: ChatMessage): MessageSegment[] {
 
     const itemId = match[1].trim()
     const product = productsById.get(itemId)
-    // 同标题去重：不同 item_id 但标题相同（重复上架）只渲染第一张卡片
-    if (product && !renderedIds.has(itemId) && !renderedTitles.has(product.title)) {
+    if (product && renderedIds.size < maxProductCards && !renderedIds.has(itemId)) {
       segments.push({ key: `product-${itemId}`, type: 'product', product })
       renderedIds.add(itemId)
-      renderedTitles.add(product.title)
     }
     cursor = match.index + match[0].length
   }

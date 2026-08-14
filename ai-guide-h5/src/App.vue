@@ -2,6 +2,7 @@
 import {
   ArrowUp,
   BarChart3,
+  Brain,
   Calculator,
   Check,
   ChevronDown,
@@ -77,22 +78,33 @@ const quickQuestions = ref([
   '推荐一部拍 vlog 清晰的手机',
   '对比两款商品的租金和租期',
 ])
-const questionDisplayCount=3
+const QUESTION_DISPLAY_COUNT = 3
+const QUESTION_PAGE_COUNT = 3 // 一共只展示 3 页（9 条），其余通过换一换随机换入
 const questionPage=ref(0)
 const questionScroller=ref<HTMLElement|null>(null)
 const shortcutBar=ref<HTMLElement|null>(null)
-const questionPages=computed(()=>{const pages:string[][]=[];for(let index=0;index<quickQuestions.value.length;index+=questionDisplayCount)pages.push(quickQuestions.value.slice(index,index+questionDisplayCount));return pages})
+const questionPages=ref<string[][]>([])
+function buildQuestionPages(){
+  const visible=quickQuestions.value.slice(0,QUESTION_DISPLAY_COUNT*QUESTION_PAGE_COUNT)
+  const pages:string[][]=[]
+  for(let index=0;index<visible.length;index+=QUESTION_DISPLAY_COUNT)pages.push(visible.slice(index,index+QUESTION_DISPLAY_COUNT))
+  questionPages.value=pages
+}
 async function rotateQuestions(){
   const scroller=questionScroller.value
-  if(!scroller||questionPages.value.length<2)return
-  questionPage.value=(questionPage.value+1)%questionPages.value.length
-  await nextTick()
-  const target=scroller.children[questionPage.value] as HTMLElement|undefined
-  if(!target)return
-  // scrollIntoView 会连带滚动页面祖先；这里只移动问题列表自身。
-  scroller.scrollTo({left:target.offsetLeft-scroller.offsetLeft,behavior:'smooth'})
+  const pages=questionPages.value
+  if(!scroller||pages.length<2)return
+  // 换一换：从全部问题池随机取 3 条替换当前页（保证与当前页不完全重复）
+  const pool=quickQuestions.value
+  const current=pages[questionPage.value]||[]
+  let picked:string[]
+  do{
+    picked=[...pool].sort(()=>Math.random()-0.5).slice(0,QUESTION_DISPLAY_COUNT)
+  }while(picked.every(q=>current.includes(q)))
+  pages[questionPage.value]=picked
 }
 function syncQuestionPage(){const scroller=questionScroller.value;if(!scroller)return;const pages=Array.from(scroller.children) as HTMLElement[];let nearest=0,distance=Number.POSITIVE_INFINITY;pages.forEach((page,index)=>{const current=Math.abs((page.offsetLeft-scroller.offsetLeft)-scroller.scrollLeft);if(current<distance){distance=current;nearest=index}});questionPage.value=nearest}
+buildQuestionPages()
 type BannerView={title?:string;image_url:string;link_url?:string;enabled?:boolean}
 const banners=ref<BannerView[]>([]),bannersEnabled=ref(false),bannerIndex=ref(0)
 let bannerTimer:number|undefined
@@ -135,7 +147,6 @@ const composerInput = ref<HTMLTextAreaElement | null>(null)
 const attachedScroller = ref<HTMLElement | null>(null)
 let attachedTouchStartX = 0
 let attachedTouchScrollLeft = 0
-const messageProductTouches = new WeakMap<HTMLElement, { startX: number; scrollLeft: number }>()
 const historyOpen = ref(false)
 const profileOpen = ref(false)
 const profileInfo = ref<'help'|'privacy'|null>(null)
@@ -184,22 +195,6 @@ function moveAttachedScroll(event: TouchEvent) {
   scroller.scrollLeft = attachedTouchScrollLeft + attachedTouchStartX - touch.clientX
 }
 
-function startMessageProductScroll(event: TouchEvent) {
-  const scroller = event.currentTarget as HTMLElement | null
-  const touch = event.touches[0]
-  if (!scroller || !touch) return
-  messageProductTouches.set(scroller, { startX: touch.clientX, scrollLeft: scroller.scrollLeft })
-}
-
-function moveMessageProductScroll(event: TouchEvent) {
-  const scroller = event.currentTarget as HTMLElement | null
-  const touch = event.touches[0]
-  if (!scroller || !touch) return
-  const state = messageProductTouches.get(scroller)
-  if (!state) return
-  scroller.scrollLeft = state.scrollLeft + state.startX - touch.clientX
-}
-
 async function toggleGuideTag(tag: string) {
   selectedGuideTags.value = selectedGuideTags.value.includes(tag)
     ? selectedGuideTags.value.filter((item) => item !== tag)
@@ -233,7 +228,7 @@ onMounted(async () => {
     welcomeTitle.value = config.welcome.title
     welcomeCopy.value = config.welcome.copy
     if (config.customer_service_url) customerServiceUrl.value = config.customer_service_url
-    if(config.quick_questions?.length)quickQuestions.value=config.quick_questions.slice(0,9)
+    if(config.quick_questions?.length){quickQuestions.value=config.quick_questions.slice(0,15);buildQuestionPages()}
     guideSectionEnabled.value=config.guide_section_enabled!==false
     guideSectionTitle.value=config.guide_section_title||'AI 帮你选'
     thinkingEnabled.value=Boolean(config.thinking_enabled)
@@ -383,6 +378,7 @@ async function submit(
     content: '',
     contentFormat: 'markdown',
     streamStage: 'analyzing',
+    elapsedSeconds: 0,
     usedProductSearch: false,
     products: seedProducts,
     compare,
@@ -396,6 +392,10 @@ async function submit(
   abortController.value = new AbortController()
   let lastStreamScrollAt = 0
   let rawAssistantContent = ''
+  const requestStartedAt = Date.now()
+  const elapsedTimer = window.setInterval(() => {
+    assistantMessage.elapsedSeconds = Math.floor((Date.now() - requestStartedAt) / 1000)
+  }, 1000)
   let firstDeltaFired = false
   const streamRenderer = createStreamRenderer((chunk) => {
     rawAssistantContent += chunk
@@ -571,6 +571,7 @@ async function submit(
     }
     errorMessage.value = error instanceof Error ? error.message : '网络开小差了，请稍后重试。'
   } finally {
+    window.clearInterval(elapsedTimer)
     streamRenderer.cancel()
     reasoningRenderer.cancel()
     cancelReasoningStop()
@@ -914,6 +915,16 @@ function toggleProgress(message: ChatMessage) {
 function toggleReasoning(message: ChatMessage) {
   message.reasoningCollapsed = !message.reasoningCollapsed
 }
+
+function progressStatus(message: ChatMessage): string {
+  if (message.streamStage === 'completed') return '回答已整理完成'
+  if (message.streamStage === 'searching') return '正在查询真实商品数据，请稍候'
+  if (message.streamStage === 'composing') return '信息已准备好，正在组织回答'
+  const seconds = message.elapsedSeconds ?? 0
+  if (seconds >= 20) return '问题需要更多分析，仍在持续处理中'
+  if (seconds >= 8) return '正在深入理解需求并核对关键信息'
+  return '正在理解你的问题'
+}
 </script>
 
 <template>
@@ -1001,14 +1012,18 @@ function toggleReasoning(message: ChatMessage) {
             :aria-label="message.progressCollapsed ? '展开回答过程' : '收起回答过程'"
             @click="toggleProgress(message)"
           >
-            <span>{{ message.streamStage === 'completed'
-              ? '已完成回答'
-              : message.usedProductSearch
-                ? '正在为你查找'
-                : '正在理解你的问题' }}</span>
+            <span class="progress-heading-copy">
+              <strong>{{ progressStatus(message) }}</strong>
+              <small v-if="message.streamStage !== 'completed'">已处理 {{ message.elapsedSeconds ?? 0 }} 秒，内容生成后会立即显示</small>
+            </span>
             <ChevronDown :size="18" :class="{ collapsed: message.progressCollapsed }" />
           </button>
           <div v-show="!message.progressCollapsed" class="progress-details">
+            <div v-if="message.streamStage !== 'completed'" class="progress-live-status" aria-live="polite">
+              <span class="progress-live-brain" aria-hidden="true"><Brain :size="16" :stroke-width="2" /></span>
+              <span>{{ progressStatus(message) }}</span>
+              <button v-if="(message.elapsedSeconds ?? 0) >= 15" type="button" @click.stop="stopGenerating">停止等待</button>
+            </div>
             <div class="progress-track"><span :style="{ width: message.streamStage === 'analyzing' ? '25%' : message.streamStage === 'searching' ? '55%' : message.streamStage === 'composing' ? '82%' : '100%' }"></span></div>
             <div class="progress-line" :class="{ active: message.streamStage === 'analyzing' }">
               <RefreshCw v-if="message.streamStage === 'analyzing'" :size="16" />
@@ -1084,8 +1099,6 @@ function toggleReasoning(message: ChatMessage) {
           v-if="message.role === 'user' && message.products?.length"
           class="consult-cards"
           :class="{ 'is-single': message.products.length === 1 }"
-          @touchstart="startMessageProductScroll"
-          @touchmove.prevent="moveMessageProductScroll"
         >
           <button
             v-for="product in message.products"
@@ -1259,7 +1272,7 @@ function toggleReasoning(message: ChatMessage) {
         <!-- Tab 切换 -->
         <div class="profile-tabs">
           <button type="button" :class="{active:profileTab==='profile'}" @click="profileTab='profile'">功能</button>
-          <button type="button" :class="{active:profileTab==='products'}" @click="profileTab='products'">商品记录</button>
+          <button type="button" :class="{active:profileTab==='products'}" @click="profileTab='products'">推荐记录</button>
         </div>
 
         <!-- Tab: 功能 -->
@@ -1281,7 +1294,7 @@ function toggleReasoning(message: ChatMessage) {
           </div>
         </div>
 
-        <!-- Tab: 商品记录 -->
+        <!-- Tab: 推荐记录 -->
         <div v-if="profileTab==='products'" class="profile-products">
           <ProductHistory :products="productHistory" :loading="productHistoryLoading" @open="openProductAction" />
         </div>

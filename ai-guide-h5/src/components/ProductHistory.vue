@@ -16,8 +16,8 @@ const emit = defineEmits<{ open: [product: Product] }>()
     <!-- 空态 -->
     <div v-else-if="!products.length" class="product-history-empty">
       <PackageOpen :size="36" />
-      <p>还没有商品记录</p>
-      <small>和 AI 聊聊商品，这里会记录你看过的</small>
+      <p>还没有推荐记录</p>
+      <small>和 AI 聊聊商品，这里会保存曾为你推荐的商品</small>
     </div>
 
     <!-- 商品列表 -->
